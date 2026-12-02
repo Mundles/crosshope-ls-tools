@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.3.2
+// @version      2.3.3
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -1215,6 +1215,13 @@ var LC = (function () {
     [].forEach.call(document.querySelectorAll('.lcredo'), function (b) { b.onclick = function () { redoNote(P, target, redo[+b.getAttribute('data-i')], b); }; });
   }
 
+  // True when the group session edit page lists this client (any attendance state)
+  function sessionHasClient(sessionHtml, cid) {
+    var re = /var at = "(\d+)";\s*var cid = "(\d+)";/g, m;
+    while ((m = re.exec(sessionHtml))) if (m[2] === String(cid)) return true;
+    return false;
+  }
+
   // One note: copy old text, put her in the right session, mark Present, open the new note
   async function redoNote(P, target, x, b) {
     b.disabled = true; b.textContent = 'Working...';
@@ -1224,12 +1231,18 @@ var LC = (function () {
       var gs = await post('/groupsession/listsupervisor', { datestart: x.date.replace(/(\d{2})\/(\d{2})\/(\d{4})/, '$3-$1-$2'), dateend: x.date.replace(/(\d{2})\/(\d{2})\/(\d{4})/, '$3-$1-$2'), provider_id: 0, location_id: 21, subprogram_id: 0 });
       var right = (gs.groupsessions || []).find(function (g) { return new RegExp(PROG[target].name.split(' ')[0], 'i').test(g.groupname); });
       if (!right) throw new Error('No ' + PROG[target].name + ' group session on ' + x.date + '. Ask Mendy.');
-      var eh = await (await fetch('/groupsession/enrollment/' + right.id, { credentials: 'same-origin' })).text();
-      if (eh.indexOf('rowenr' + P.cid) < 0 && !new RegExp('"client_id"\\s*:\\s*"?' + P.cid).test(eh)) {
+      // Enrolled? The enrollment page's rows are numbered by ENROLLMENT id (rowenr15407), not client id,
+      // and carry no client id at all. The session edit page lists every enrolled client as
+      // `var at = "N"; var cid = "<client id>";`, so check there (verified 2 Dec 2026, session 1607).
+      var sh = await (await fetch('/groupsession/' + right.id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
+      if (!sessionHasClient(sh, P.cid)) {
+        var eh = await (await fetch('/groupsession/enrollment/' + right.id, { credentials: 'same-origin' })).text();
         var defid = (eh.match(/name="groupdef_id"[^>]*value="(\d+)"/) || eh.match(/groupdef_id["']?\s*[:=]\s*["']?(\d+)/) || [])[1] || '';
         await post('/groupsession/enrollclient', { groupsession_id: right.id, client_id: P.cid, groupdef_id: defid, groupname: right.groupname });
+        await sleep(800);
+        sh = await (await fetch('/groupsession/' + right.id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
+        if (!sessionHasClient(sh, P.cid)) throw new Error('Couldn\'t add ' + P.short + ' to the ' + PROG[target].name + ' session on ' + x.date + '. Nothing else was changed. Ask Mendy.');
       }
-      var sh = await (await fetch('/groupsession/' + right.id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
       var re = /var at = "(\d+)";\s*var cid = "(\d+)";/g, mm, at = '0';
       while ((mm = re.exec(sh))) if (mm[2] === String(P.cid)) at = mm[1];
       if (at !== '1') {
