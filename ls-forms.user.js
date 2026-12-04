@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.3.3
+// @version      2.3.4
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -111,6 +111,7 @@
     bar.appendChild(mk('lsnp-ready', 'Ready for Assessment', '#7c3aed', function () { NP.readyCheck(); }));
     bar.appendChild(mk('lslc-loc', 'Level of care', '#b45309', function () { LC.openLoc(); }));
     bar.appendChild(mk('lslc-dc', 'Discharge', '#b91c1c', function () { LC.openDischarge(); }));
+    bar.appendChild(mk('lsroi-btn', 'ROI', '#4338ca', function () { openRoi(); }));
   }
   var tpBtn = mk('lstp-btn', 'Treatment plans', '#0e7490', function () { TP.open(); });
   bar.appendChild(tpBtn);
@@ -123,6 +124,22 @@
   btn.style.boxShadow = '0 4px 14px rgba(0,0,0,.25)';
   bar.appendChild(btn);
   document.body.appendChild(bar);
+
+  // ROI: opens this patient's Consents section, where the Releases of
+  // information list and LightningStep's own "Release of Information" link are.
+  // It opens nothing new itself, so no ROI is created until staff click there.
+  function openRoi() {
+    var cid = (location.pathname.match(/\/client\/index\/(\d+)/) || [])[1];
+    var inq = (location.pathname.match(/\/inquiry\/show\/(\d+)/) || [])[1];
+    var go = function (c) { location.href = '/client/index/' + c + '?section=consents'; };
+    if (cid) { go(cid); return; }
+    if (inq) {
+      fetch('/inquiry/show/' + inq, { credentials: 'same-origin' }).then(function (r) { return r.text(); }).then(function (h) {
+        var m = h.match(/\/client\/index\/(\d+)/);
+        if (m) go(m[1]); else alert('Could not find this patient\'s chart. Try again, or open the chart from the census.');
+      }).catch(function () { alert('Could not open the release of information. Check that you are still signed in to LightningStep.'); });
+    }
+  }
 
   function togglePicker() {
     var old = document.getElementById('lsfp');
