@@ -219,7 +219,8 @@
     function roiLink(c) {
       return new Promise(function (res) {
         var f = document.createElement('iframe');
-        f.style.cssText = 'position:fixed;left:-4000px;top:0;width:1200px;height:900px;border:0';
+        // On screen but invisible: LightningStep's Livewire menu only builds when the frame is in view.
+        f.style.cssText = 'position:fixed;left:0;top:0;width:1200px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1';
         var done = false, t0 = Date.now();
         var finish = function (v) { if (done) return; done = true; try { f.remove(); } catch (e) {} res(v); };
         f.onload = function () {
@@ -229,9 +230,12 @@
               var d = f.contentDocument;
               var a = [].filter.call(d.querySelectorAll('#consentselect a[href*="/consent/create/"], a[href*="/consent/create/"]'), function (x) { return strip(x.textContent) === 'Release of Information'; })[0];
               if (a) return finish(a.getAttribute('href').replace(location.origin, ''));
-              // The menu is there but has no ROI link (or the page says no episode): stop.
+              // The menu is there but has no ROI link: stop.
               var menu = d.getElementById('consentselect');
               if (menu && menu.querySelector('li a') && Date.now() - t0 > 3000) return finish(null);
+              // LightningStep shows this (visible) when the patient has no active episode.
+              var noEp = [].some.call(d.querySelectorAll('span,b,div,p'), function (x) { return x.offsetParent !== null && /Creation of New Consents is not Allowed without an Active Episode/i.test(x.textContent) && x.children.length < 3; });
+              if (noEp && d.readyState === 'complete' && Date.now() - t0 > 1500) return finish('NOEPISODE');
             } catch (e) {}
             if (Date.now() - t0 > 20000) return finish(null);
             setTimeout(poll, 300);
@@ -252,6 +256,7 @@
         // That menu is a Livewire part built after the page loads, so load the page in a
         // hidden frame and wait for it.
         var a = await roiLink(r.c);
+        if (a === 'NOEPISODE') return fail(r.n + ' has no active episode, so LightningStep won\'t allow a new consent. Ask Mendy to check the admission.');
         if (!a) return fail('There\'s no Release of Information option on ' + r.n + '\'s chart. Usually that means the patient has no active episode. Open the chart, go to Consents, and check Consent to Add, or ask Mendy.');
         var href = a;
         var mi = href.match(/\/consent\/create\/(\d+)\//);
