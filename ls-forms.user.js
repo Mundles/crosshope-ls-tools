@@ -154,7 +154,7 @@
     }).then(function (r) { return r.json(); }).then(function (j) {
       var seen = {};
       rows = (j.data || []).map(function (r) {
-        var a = String(r.name || '').match(/<a\b[^>]*>([^<]*)<\/a>/i);
+        var a = String(r.name || '').match(/<a\b[^>]*>([\s\S]*?)<\/a>/i);
         return { c: String(r.client_id || ''), i: String(r.inquiry_id || ''), n: strip(a ? a[1] : r.lnamefname), m: strip(r.mrn), p: strip(r.pgmname) };
       }).filter(function (r) { if (!r.c || !r.i || seen[r.c]) return false; seen[r.c] = 1; return true; });
       // On a patient's chart, start with that patient picked.
@@ -295,7 +295,7 @@
       body: '_token=' + encodeURIComponent(t) + '&draw=1&start=0&length=2000&programfilter%5B%5D=0'
     }).then(function (r) { return r.json(); }).then(function (j) {
       rows = (j.data || []).map(function (r) {
-        var a = String(r.name || '').match(/<a\b[^>]*>([^<]*)<\/a>/i);
+        var a = String(r.name || '').match(/<a\b[^>]*>([\s\S]*?)<\/a>/i);
         return { c: r.client_id, n: strip(a ? a[1] : r.lnamefname), m: strip(r.mrn), p: strip(r.pgmname), l: strip(r.location) };
       });
       $('lsfpm').textContent = rows.length + ' patients on the census. Type a name, then click the patient (or press Enter).';
@@ -1471,7 +1471,7 @@ var TP = (function () {
       var p = strip(r.pgmname);
       return /cross/i.test(r.location || '') && /^(PHP|IOP)$/.test(p) && String(r.isdc) !== '1';
     }).map(function (r) {
-      var a = String(r.name || '').match(/<a\b[^>]*>([^<]*)<\/a>/i);
+      var a = String(r.name || '').match(/<a\b[^>]*>([\s\S]*?)<\/a>/i);
       return { c: r.client_id, n: strip(a ? a[1] : r.lnamefname), p: strip(r.pgmname), adm: day(r.datepgmadmission_for_sort || r.dateagencyadmission_for_sort), ep: day(r.current_episode_for_sort) };
     }).filter(function (r) { return !/^demo\b|,\s*demo\b/i.test(r.n); });
     var out = [], i = 0;
