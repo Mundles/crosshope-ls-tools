@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.3.5
+// @version      2.3.6
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -92,7 +92,7 @@
 
   // Never print the button or the box.
   var st = document.createElement('style');
-  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd{display:none!important}}';
+  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd,#lsroi{display:none!important}}';
   document.head.appendChild(st);
 
   var btn = document.createElement('button');
@@ -111,8 +111,8 @@
     bar.appendChild(mk('lsnp-ready', 'Ready for Assessment', '#7c3aed', function () { NP.readyCheck(); }));
     bar.appendChild(mk('lslc-loc', 'Level of care', '#b45309', function () { LC.openLoc(); }));
     bar.appendChild(mk('lslc-dc', 'Discharge', '#b91c1c', function () { LC.openDischarge(); }));
-    bar.appendChild(mk('lsroi-btn', 'ROI', '#4338ca', function () { openRoi(); }));
   }
+  bar.appendChild(mk('lsroi-btn', 'ROI', '#4338ca', function () { openRoi(); }));
   var tpBtn = mk('lstp-btn', 'Treatment plans', '#0e7490', function () { TP.open(); });
   bar.appendChild(tpBtn);
   setTimeout(function () { try { TP.badge(tpBtn); } catch (e) {} }, 1500);
@@ -131,95 +131,122 @@
   // for staff to fill in and sign. Nothing is filled in or signed by this script.
   function openRoi() {
     var old = document.getElementById('lsroi');
-    if (old) old.remove();
+    if (old) { old.remove(); return; }
     var box = document.createElement('div');
     box.id = 'lsroi';
     box.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid #4338ca;border-radius:12px;padding:16px;width:min(560px,94vw);max-height:80vh;overflow:auto;font:16px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
     box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">Create a Release of Information</b><button id="lsroix" type="button" style="font-size:22px;border:0;background:none;cursor:pointer" title="Close">&times;</button></div>' +
-      '<div style="margin:8px 0 6px;color:#333;font-size:14px">Type the patient\'s name, pick them, then click Create ROI. The form opens so you can fill in the recipient and sign it.</div>' +
+      '<div style="margin:8px 0 6px;color:#333;font-size:14px">Type the patient\'s name, pick them, then click Create ROI. The form opens so you can fill in who it goes to and sign it.</div>' +
       '<div style="display:flex;gap:8px"><input id="lsroiq" placeholder="Patient name" autocomplete="off" style="flex:1;box-sizing:border-box;font-size:17px;padding:10px;border:2px solid #999;border-radius:8px">' +
       '<button id="lsroigo" type="button" disabled style="padding:10px 16px;border-radius:8px;border:0;background:#4338ca;color:#fff;font-weight:700;font-size:15px;cursor:pointer">Create ROI</button></div>' +
       '<div id="lsroim" style="margin:8px 0;color:#555;font-size:14px">Loading the census...</div><div id="lsroir"></div><div id="lsroierr" style="color:#b91c1c;font-size:14px;margin-top:6px"></div>';
     document.body.appendChild(box);
     var $ = function (id) { return document.getElementById(id); };
     var strip = function (s) { return String(s == null ? '' : s).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); };
-    var rows = [], pick = null;
+    var rows = [], pick = null, busy = false;
     var tok = document.querySelector('meta[name="csrf-token"]').content;
-    $('lsroix').onclick = function () { box.remove(); };
+    $('lsroix').onclick = function () { if (busy) return; box.remove(); };
 
     fetch('/home/census', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'X-CSRF-TOKEN': tok, 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
       body: '_token=' + encodeURIComponent(tok) + '&draw=1&start=0&length=2000&programfilter%5B%5D=0&locationfilter%5B%5D=21'
     }).then(function (r) { return r.json(); }).then(function (j) {
+      var seen = {};
       rows = (j.data || []).map(function (r) {
         var a = String(r.name || '').match(/<a\b[^>]*>([^<]*)<\/a>/i);
-        return { c: r.client_id, i: r.inquiry_id, n: strip(a ? a[1] : r.lnamefname), m: strip(r.mrn), p: strip(r.pgmname) };
-      }).filter(function (r) { return r.c && r.i; });
-      $('lsroim').textContent = 'Type a name. Pick the patient from the list.';
+        return { c: String(r.client_id || ''), i: String(r.inquiry_id || ''), n: strip(a ? a[1] : r.lnamefname), m: strip(r.mrn), p: strip(r.pgmname) };
+      }).filter(function (r) { if (!r.c || !r.i || seen[r.c]) return false; seen[r.c] = 1; return true; });
+      // On a patient's chart, start with that patient picked.
+      var here = (location.pathname.match(/\/client\/index\/(\d+)/) || [])[1];
+      var hereInq = (location.pathname.match(/\/inquiry\/show\/(\d+)/) || [])[1];
+      var cur = rows.filter(function (r) { return (here && r.c === here) || (hereInq && r.i === hereInq); })[0];
+      if (cur) { $('lsroiq').value = cur.n; draw(); }
+      else $('lsroim').textContent = 'Type a name, then pick the patient from the list.';
       $('lsroiq').focus();
     }).catch(function () { $('lsroim').textContent = 'Could not load the census. Make sure you are signed in to LightningStep.'; });
 
+    function words() { return $('lsroiq').value.toLowerCase().replace(/,/g, ' ').trim().split(/\s+/).filter(Boolean); }
     function matches() {
-      var q = $('lsroiq').value.toLowerCase().trim();
-      if (q.length < 2) return [];
-      var w = q.split(/\s+/);
-      return rows.filter(function (r) { var s = (r.n + ' ' + r.m).toLowerCase(); return w.every(function (x) { return s.indexOf(x) > -1; }); }).slice(0, 15);
+      var w = words();
+      if (!w.length || w.join('').length < 2) return { exact: [], close: [] };
+      var exact = rows.filter(function (r) { var s = (r.n + ' ' + r.m).toLowerCase(); return w.every(function (x) { return s.indexOf(x) > -1; }); }).slice(0, 15);
+      var close = [];
+      if (!exact.length) {
+        // Spellings drift (Nicholas / Nickolas): suggest names sharing any word of 3+ letters, or its first 4 letters.
+        close = rows.filter(function (r) {
+          var s = r.n.toLowerCase();
+          return w.some(function (x) { return x.length >= 3 && (s.indexOf(x) > -1 || (x.length >= 4 && s.indexOf(x.slice(0, 4)) > -1)); });
+        }).slice(0, 10);
+      }
+      return { exact: exact, close: close };
     }
-    function setPick(r) {
+    function setPick(r, el) {
       pick = r;
-      $('lsroigo').disabled = !r;
-      $('lsroim').textContent = r ? 'Selected: ' + r.n + (r.p ? ' (' + r.p + ')' : '') : 'Pick the patient from the list.';
+      $('lsroigo').disabled = !r || busy;
+      [].forEach.call($('lsroir').children, function (d) { d.style.borderColor = '#ccc'; d.style.background = ''; });
+      if (el) { el.style.borderColor = '#4338ca'; el.style.background = '#eef2ff'; }
+      $('lsroim').textContent = r ? 'Selected: ' + r.n + (r.p ? ' (' + r.p + ')' : '') + '. Click Create ROI.' : '';
     }
     function draw() {
-      var out = $('lsroir'); out.innerHTML = '';
-      var list = matches();
-      // With exactly one match, select it, so one name plus Create ROI is enough.
-      if (list.length === 1) { pick = list[0]; $('lsroigo').disabled = false; }
-      else { pick = null; $('lsroigo').disabled = true; }
+      var out = $('lsroir'); out.innerHTML = ''; $('lsroierr').textContent = '';
+      var mm = matches(), list = mm.exact.length ? mm.exact : mm.close;
+      pick = null; $('lsroigo').disabled = true;
       list.forEach(function (r) {
         var d = document.createElement('div');
-        d.style.cssText = 'padding:10px;border:1px solid #ccc;border-radius:8px;margin:5px 0;cursor:pointer';
+        d.style.cssText = 'padding:10px;border:2px solid #ccc;border-radius:8px;margin:5px 0;cursor:pointer';
         d.innerHTML = '<b></b> <span style="color:#555"></span>';
         d.querySelector('b').textContent = r.n;
         d.querySelector('span').textContent = 'MRN ' + r.m + ' · ' + r.p;
-        d.onmouseenter = function () { d.style.background = '#e8f0fe'; };
-        d.onmouseleave = function () { d.style.background = ''; };
-        d.onclick = function () { setPick(r); };
+        d.onclick = function () { setPick(r, d); };
         out.appendChild(d);
       });
-      if (list.length === 1) $('lsroim').textContent = 'Selected: ' + list[0].n + (list[0].p ? ' (' + list[0].p + ')' : '');
-      else if (list.length === 0) $('lsroim').textContent = 'No patient on the census matches that name.';
-      else $('lsroim').textContent = list.length + ' matches. Click the right patient.';
+      if (!words().length) $('lsroim').textContent = 'Type a name, then pick the patient from the list.';
+      else if (mm.exact.length === 1) setPick(mm.exact[0], out.firstChild);
+      else if (mm.exact.length > 1) $('lsroim').textContent = mm.exact.length + ' matches. Click the right patient.';
+      else if (mm.close.length) $('lsroim').textContent = 'No exact match. Did you mean one of these? Click the right patient.';
+      else $('lsroim').textContent = 'No patient on the census matches that name.';
     }
-    $('lsroiq').oninput = function () { $('lsroierr').textContent = ''; draw(); };
+    $('lsroiq').oninput = draw;
     $('lsroiq').onkeydown = function (e) {
       if (e.key === 'Enter' && pick) createRoi(pick);
-      if (e.key === 'Escape') box.remove();
+      if (e.key === 'Escape' && !busy) box.remove();
     };
     $('lsroigo').onclick = function () { if (pick) createRoi(pick); };
 
-    function createRoi(r) {
-      var err = $('lsroierr'); err.textContent = '';
-      $('lsroigo').disabled = true;
-      $('lsroim').textContent = 'Creating the Release of Information for ' + r.n + '...';
-      // LightningStep's own create link (the built-in ROI form, template 43).
-      // It makes an unsigned draft and redirects to its edit page.
-      fetch('/consent/create/' + encodeURIComponent(r.i) + '/43?clientId=' + encodeURIComponent(r.c), { credentials: 'same-origin' })
-        .then(function (res) { return res.text().then(function (h) { return { url: res.url, html: h }; }); })
-        .then(function (x) {
-          var m = String(x.url).match(/\/consent\/consentroi2edit\/(\d+)/);
-          if (!m) throw new Error('LightningStep did not open its ROI form (it went to ' + String(x.url).replace(location.origin, '') + '). Nothing was signed. Open the chart and use Release of Information from Consent to Add.');
-          var d = new DOMParser().parseFromString(x.html, 'text/html');
-          var inqField = d.querySelector('[name="inquiry_id"]');
-          if (inqField && String(inqField.value) !== String(r.i)) throw new Error('The form opened for a different patient. Nothing was signed; the draft is ' + m[1] + ' and should be marked in error.');
-          location.href = '/consent/consentroi2edit/' + m[1] + '?clientId=' + encodeURIComponent(r.c);
-        })
-        .catch(function (e) {
-          $('lsroim').textContent = '';
-          err.textContent = (e && e.message) || 'The ROI could not be created.';
-          $('lsroigo').disabled = false;
-        });
+    function fail(msg) { busy = false; $('lsroim').textContent = ''; $('lsroierr').textContent = msg; $('lsroigo').disabled = !pick; }
+
+    async function createRoi(r) {
+      if (busy) return;
+      busy = true; $('lsroigo').disabled = true; $('lsroierr').textContent = '';
+      $('lsroim').textContent = 'Finding the Release of Information link on ' + r.n + '\'s chart...';
+      try {
+        // Use the patient's own "Release of Information" link from Consents > Consent to Add,
+        // so LightningStep's own rules apply (no link without an active episode).
+        var h = await (await fetch('/client/index/' + encodeURIComponent(r.c) + '?section=consents', { credentials: 'same-origin' })).text();
+        var d = new DOMParser().parseFromString(h, 'text/html');
+        var a = [].filter.call(d.querySelectorAll('a[href*="/consent/create/"]'), function (x) { return strip(x.textContent) === 'Release of Information'; })[0];
+        if (!a) {
+          if (/not Allowed without an Active Episode/i.test(h)) return fail(r.n + ' has no active episode, so LightningStep won\'t let anyone add a consent. Ask Mendy to check the admission.');
+          return fail('Could not find the Release of Information link on ' + r.n + '\'s chart. Open the chart, go to Consents, and use Consent to Add.');
+        }
+        var href = a.getAttribute('href');
+        var mi = href.match(/\/consent\/create\/(\d+)\//);
+        if (!mi || mi[1] !== r.i || href.indexOf('clientId=' + r.c) < 0) return fail('The chart\'s link points to a different record. Nothing was created. Tell Mendy.');
+        $('lsroim').textContent = 'Creating the Release of Information for ' + r.n + '...';
+        // Opening this link makes LightningStep's unsigned ROI draft and goes to its edit page.
+        var res = await fetch(href, { credentials: 'same-origin' });
+        var html = await res.text();
+        var m = String(res.url).match(/\/consent\/consentroi2edit\/(\d+)/);
+        if (!m) return fail('LightningStep didn\'t open its ROI form. Nothing was signed. Open the chart, go to Consents, and use Consent to Add.');
+        var fd = new DOMParser().parseFromString(html, 'text/html');
+        var inqField = fd.querySelector('[name="inquiry_id"]');
+        if (!inqField || String(inqField.value) !== r.i) return fail('The new form doesn\'t show ' + r.n + '\'s record. Don\'t use it. Tell Mendy (draft ' + m[1] + ').');
+        $('lsroim').textContent = 'Opening the form...';
+        location.href = '/consent/consentroi2edit/' + m[1] + '?clientId=' + encodeURIComponent(r.c);
+      } catch (e) {
+        fail('The ROI could not be created. Check that you\'re still signed in, then try again.');
+      }
     }
   }
 
