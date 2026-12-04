@@ -216,6 +216,32 @@
 
     function fail(msg) { busy = false; $('lsroim').textContent = ''; $('lsroierr').textContent = msg; $('lsroigo').disabled = !pick; }
 
+    function roiLink(c) {
+      return new Promise(function (res) {
+        var f = document.createElement('iframe');
+        f.style.cssText = 'position:fixed;left:-4000px;top:0;width:1200px;height:900px;border:0';
+        var done = false, t0 = Date.now();
+        var finish = function (v) { if (done) return; done = true; try { f.remove(); } catch (e) {} res(v); };
+        f.onload = function () {
+          (function poll() {
+            if (done) return;
+            try {
+              var d = f.contentDocument;
+              var a = [].filter.call(d.querySelectorAll('#consentselect a[href*="/consent/create/"], a[href*="/consent/create/"]'), function (x) { return strip(x.textContent) === 'Release of Information'; })[0];
+              if (a) return finish(a.getAttribute('href').replace(location.origin, ''));
+              // The menu is there but has no ROI link (or the page says no episode): stop.
+              var menu = d.getElementById('consentselect');
+              if (menu && menu.querySelector('li a') && Date.now() - t0 > 3000) return finish(null);
+            } catch (e) {}
+            if (Date.now() - t0 > 20000) return finish(null);
+            setTimeout(poll, 300);
+          })();
+        };
+        f.src = '/client/index/' + encodeURIComponent(c) + '?section=consents';
+        document.body.appendChild(f);
+      });
+    }
+
     async function createRoi(r) {
       if (busy) return;
       busy = true; $('lsroigo').disabled = true; $('lsroierr').textContent = '';
@@ -223,14 +249,11 @@
       try {
         // Use the patient's own "Release of Information" link from Consents > Consent to Add,
         // so LightningStep's own rules apply (no link without an active episode).
-        var h = await (await fetch('/client/index/' + encodeURIComponent(r.c) + '?section=consents', { credentials: 'same-origin' })).text();
-        var d = new DOMParser().parseFromString(h, 'text/html');
-        var a = [].filter.call(d.querySelectorAll('a[href*="/consent/create/"]'), function (x) { return strip(x.textContent) === 'Release of Information'; })[0];
-        if (!a) {
-          if (/not Allowed without an Active Episode/i.test(h)) return fail(r.n + ' has no active episode, so LightningStep won\'t let anyone add a consent. Ask Mendy to check the admission.');
-          return fail('Could not find the Release of Information link on ' + r.n + '\'s chart. Open the chart, go to Consents, and use Consent to Add.');
-        }
-        var href = a.getAttribute('href');
+        // That menu is a Livewire part built after the page loads, so load the page in a
+        // hidden frame and wait for it.
+        var a = await roiLink(r.c);
+        if (!a) return fail('There\'s no Release of Information option on ' + r.n + '\'s chart. Usually that means the patient has no active episode. Open the chart, go to Consents, and check Consent to Add, or ask Mendy.');
+        var href = a;
         var mi = href.match(/\/consent\/create\/(\d+)\//);
         if (!mi || mi[1] !== r.i || href.indexOf('clientId=' + r.c) < 0) return fail('The chart\'s link points to a different record. Nothing was created. Tell Mendy.');
         $('lsroim').textContent = 'Creating the Release of Information for ' + r.n + '...';
