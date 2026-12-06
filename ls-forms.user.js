@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.3.6
+// @version      2.3.7
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -1059,38 +1059,70 @@ var LC = (function () {
   var vis = function (w, el) { return el && w.getComputedStyle(el).display !== 'none' && w.getComputedStyle(el).visibility !== 'hidden' && (el.offsetWidth || el.offsetHeight || el.getClientRects().length); };
   var href = function (w) { try { return w.location.pathname + w.location.search; } catch (e) { return ''; } };
 
-  // The LightningStep review and approval steps after Save on an admission
-  async function approveFlow(w, reason, log) {
-    var $ = w.jQuery, d = w.document;
+  // Has the frame LEFT the admission page it was on? editPath is that page's address ("/admission/<id>/edit",
+  // or ".../poweredit"). After a save LightningStep sends the frame on to the last full page this sign-in
+  // loaded. That can be any LightningStep page: on a real discharge (6 Dec 2026) it was the chart, not the
+  // inquiry, and the old wait for "/inquiry/show/" ran out and called a good save a failure. So only "it left"
+  // is read from the address. Where it went means nothing.
+  // A frame with no page in it yet (blank), or one whose address can't be read, has not left.
+  var leftPage = function (w, editPath) {
+    try {
+      if (!/^https?:$/.test(String(w.location.protocol))) return false;
+      var p = String(w.location.pathname || '').replace(/\/+$/, ''), edit = String(editPath || '').replace(/\/+$/, '');
+      return !!p && (edit ? p !== edit : !/\/admission\/\d+\/edit$/.test(p));
+    } catch (e) { return false; }
+  };
+
+  // The LightningStep review and approval steps after Save on an admission.
+  // Returns 'left' when the frame has left the page it was on (LightningStep took the save and moved on), and
+  // 'unsure' when it is still there after all the waiting. Neither is proof: the caller looks at the
+  // admissions list, and that decides. It never says "the save failed" by itself.
+  async function approveFlow(w, reason, log, editPath) {
+    // Everything is looked up afresh in the frame's CURRENT page, every time. A document or a jQuery kept from
+    // before the frame moved on is stale: it is never read, and nothing in it is trusted. None of these throws.
+    var gone = function () { return leftPage(w, editPath); };
+    var one = function (sel) { try { return w.document.querySelector(sel); } catch (e) { return null; } };
+    var all = function (sel) { try { return [].slice.call(w.document.querySelectorAll(sel)); } catch (e) { return []; } };
+    var shown = function (el) { try { return !!(el && vis(w, el)); } catch (e) { return false; } };
     for (var k = 0; k < 60; k++) {
       await sleep(500);
-      if (/\/inquiry\/show\/\d+/.test(href(w))) return 'saved';
-      var ap = [].find.call(d.querySelectorAll('button,a'), function (b) { return /approve change/i.test(b.textContent) && vis(w, b); });
+      if (gone()) return 'left';
+      var ap = all('button,a').filter(function (b) { return /approve change/i.test(b.textContent) && shown(b); })[0];
       if (ap) { log('Approving the change'); ap.click(); break; }
-      if (vis(w, d.getElementById('approvalReason'))) break;
-      var err = [].find.call(d.querySelectorAll('.alert-danger,.help-block'), function (e) { return vis(w, e) && strip(e.textContent).length > 3; });
+      if (shown(one('#approvalReason'))) break;
+      var err = all('.alert-danger,.help-block').filter(function (e) { return shown(e) && strip(e.textContent).length > 3; })[0];
       if (err && k > 6) throw new Error('LightningStep said: ' + strip(err.textContent).slice(0, 200));
     }
-    if (/\/inquiry\/show\/\d+/.test(href(w))) return 'saved';
+    if (gone()) return 'left';
     // approval modal
-    for (var k2 = 0; k2 < 30 && !vis(w, d.getElementById('approvalReason')); k2++) await sleep(300);
+    for (var k2 = 0; k2 < 30 && !gone() && !shown(one('#approvalReason')); k2++) await sleep(300);
     await sleep(800);
-    var yes = d.getElementById('approvalYes');
-    if (!yes) throw new Error('The approval box didn\'t open.');
-    if (!yes.checked) { var lab = d.querySelector('label[for="approvalYes"]'); if (lab) lab.click(); if (!yes.checked) { yes.checked = true; $(yes).trigger('change'); } }
+    if (gone()) return 'left';
+    var yes = one('#approvalYes'), jq = w.jQuery, okBtn = one('#approvalButton');
+    if (!yes || !okBtn) throw new Error('The approval box didn\'t open.');
+    if (!yes.checked) { var lab = one('label[for="approvalYes"]'); if (lab) lab.click(); if (!yes.checked) { yes.checked = true; jq(yes).trigger('change'); } }
     if (!yes.checked) throw new Error('Couldn\'t tick "update the affected items".');
-    $('#approvalReason').val(reason).trigger('input').trigger('change');
-    d.getElementById('approvalButton').click();
+    jq('#approvalReason').val(reason).trigger('input').trigger('change');
+    okBtn.click();
     // SweetAlert: type CONFIRM
     for (var k3 = 0; k3 < 30; k3++) {
       await sleep(400);
-      var inp = d.querySelector('.swal2-input');
-      if (inp && vis(w, inp)) { inp.value = 'CONFIRM'; inp.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(300); d.querySelector('.swal2-confirm').click(); break; }
-      if (/\/inquiry\/show\/\d+/.test(href(w))) return 'saved';
+      if (gone()) return 'left';
+      var inp = one('.swal2-input');
+      if (inp && shown(inp)) {
+        inp.value = 'CONFIRM'; inp.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(300);
+        if (gone()) return 'left';
+        var sure = one('.swal2-confirm');
+        if (!sure) throw new Error('The CONFIRM box closed before it could be confirmed.');
+        sure.click(); break;
+      }
     }
-    for (var k4 = 0; k4 < 60; k4++) { await sleep(500); if (/\/inquiry\/show\/\d+/.test(href(w))) return 'saved'; }
-    throw new Error('The change didn\'t finish saving. Check the Admissions tab before trying again.');
+    for (var k4 = 0; k4 < 60; k4++) { await sleep(500); if (gone()) return 'left'; }
+    // Still on the same page. The save may have gone through all the same: the admissions list will tell.
+    return 'unsure';
   }
+  // The small grey line under a message, when something went wrong after Save had been clicked.
+  var sawLine = function (e) { return e && e.message ? '<div style="margin-top:6px;font-size:13px;color:#555">What the tool saw: ' + esc(e.message) + '</div>' : ''; };
 
   // Who is this chart?
   async function patient() {
@@ -1155,7 +1187,9 @@ var LC = (function () {
       if (later.length) { lg.innerHTML = '<span style="color:#b91c1c">Stopped. ' + esc(P.short) + ' has attendance marked after the discharge date (' + later.join(', ') + '). Check the date, or ask Mendy.</span>'; return; }
       if (!confirm('Discharge ' + P.name + ' on ' + mdy(dd) + ' at ' + tt + ' (' + DC[why].label + ')? This can\'t be undone here.')) return;
       state.running = true; $id('lc_go').disabled = true;
-      var fr;
+      // `pressed` turns true once LightningStep's Save has been clicked. From then on the discharge may have gone
+      // through whatever happens next, so nothing is said until the admissions list has been read.
+      var fr, pressed = false, trouble = null;
       try {
         lg.textContent = 'Opening the admission...';
         fr = await frame('/admission/' + P.adm + '/edit');
@@ -1171,18 +1205,33 @@ var LC = (function () {
         if (chk.date !== dd || chk.time.slice(0, 5) !== tt || chk.type !== DC[why].type || chk.code !== DC[why].code || chk.follow) throw new Error('The form didn\'t take the values (' + JSON.stringify(chk) + '). Nothing was saved.');
         lg.textContent = 'Saving the discharge...';
         d.getElementById('btnsubmit').click();
-        await approveFlow(w, 'Discharge entered with LS Forms: ' + rr, function (m) { lg.textContent = m + '...'; });
-        fr.remove();
-        var adm = await post('/admission/getadmissionsdatatable', { inquiry_id: P.inq, client_id: P.cid, profile: 'client', draw: 1 });
-        var row = (adm.data || []).find(function (a) { return String(a.id) === P.adm; });
-        var ok = row && /discharg/i.test(strip(row.status));
-        state.running = false;
-        lg.innerHTML = ok ? '<div style="background:#f0fdf4;border:2px solid #166534;border-radius:8px;padding:10px"><b>Done.</b> ' + esc(P.short) + ' is discharged as of ' + mdy(dd) + ' at ' + esc(tt) + ' (' + esc(DC[why].label) + ').<br>Unity Living: tell Jason the discharge date if they live there.</div>'
-          : '<span style="color:#b91c1c">Saved, but the Admissions tab doesn\'t show Discharged yet. Check it before doing anything else.</span>';
+        pressed = true;
+        await approveFlow(w, 'Discharge entered with LS Forms: ' + rr, function (m) { lg.textContent = m + '...'; }, '/admission/' + P.adm + '/edit');
       } catch (e) {
-        state.running = false; try { if (fr) fr.remove(); } catch (x) {}
-        lg.innerHTML = '<div style="background:#fef2f2;border:2px solid #b91c1c;border-radius:8px;padding:10px"><b>Stopped.</b> ' + esc(e.message) + '<br>Check the Admissions tab before trying again.</div>';
+        if (!pressed) {
+          state.running = false; try { if (fr) fr.remove(); } catch (x) {}
+          lg.innerHTML = '<div style="background:#fef2f2;border:2px solid #b91c1c;border-radius:8px;padding:10px"><b>Stopped.</b> ' + esc(e.message) + '<br>Check the Admissions tab before trying again.</div>';
+          return;
+        }
+        // After Save: the save may have worked all the same. Keep what went wrong, and look before saying anything.
+        trouble = e;
       }
+      // LightningStep's own admissions list decides, not where the frame ended up: up to 10 reads, 1.5 seconds
+      // apart, until this admission says Discharged. The frame stays until then, so a save still on its way is not cut off.
+      lg.textContent = 'Checking that LightningStep shows the discharge...';
+      var ok = false;
+      for (var n = 0; n < 10 && !ok; n++) {
+        if (n) await sleep(1500);
+        try {
+          var adm = await post('/admission/getadmissionsdatatable', { inquiry_id: P.inq, client_id: P.cid, profile: 'client', draw: 1 });
+          var row = (adm.data || []).find(function (a) { return String(a.id) === P.adm; });
+          ok = !!(row && /discharg/i.test(strip(row.status)));
+        } catch (x) {}
+      }
+      try { if (fr) fr.remove(); } catch (x) {}
+      state.running = false;
+      lg.innerHTML = ok ? '<div style="background:#f0fdf4;border:2px solid #166534;border-radius:8px;padding:10px"><b>Done.</b> ' + esc(P.short) + ' is discharged as of ' + mdy(dd) + ' at ' + esc(tt) + ' (' + esc(DC[why].label) + ').<br>Unity Living: tell Jason the discharge date if they live there.</div>'
+        : '<div style="background:#fef2f2;border:2px solid #b91c1c;border-radius:8px;padding:10px"><b>LightningStep didn\'t confirm the discharge.</b> Open the Admissions tab and look before you try again.' + sawLine(trouble) + '</div>';
     };
   }
 
@@ -1216,8 +1265,14 @@ var LC = (function () {
     var today = CT().date, tomorrow = CT(1).date;
     if (!confirm('Move ' + P.name + ' to ' + PROG[target].name + ' starting ' + mdy(tomorrow) + '? Today stays in ' + P.program + '.')) return;
     state.running = true; $id('lc_go').disabled = true;
-    var fr;
+    // `pressed` turns true once LightningStep's Save has been clicked. From then on the change may have gone
+    // through whatever happens next, so nothing is said until the admissions list has been read.
+    var fr, pressed = false, trouble = null, ids0 = {}, st0 = '';
     try {
+      // The admissions list as it is before anything is changed: the ids, and this admission's status.
+      var was = await post('/admission/getadmissionsdatatable', { inquiry_id: P.inq, client_id: P.cid, profile: 'client', draw: 1 });
+      if (!was || !Array.isArray(was.data)) throw new Error('Couldn\'t read the admissions list. Nothing was changed.');
+      was.data.forEach(function (a) { ids0[String(a.id)] = 1; if (String(a.id) === P.adm) st0 = strip(a.status); });
       lg.textContent = 'Opening the admission...';
       fr = await frame('/admission/' + P.adm + '/edit');
       var w = fr.contentWindow, $ = w.jQuery, d = w.document; await idle(w);
@@ -1235,20 +1290,43 @@ var LC = (function () {
       if (chk.dt !== today || chk.na !== tomorrow || chk.to !== target) throw new Error('The form didn\'t take the values. Nothing was saved.');
       lg.textContent = 'Saving the transfer...';
       d.getElementById('btnsubmit').click();
-      await approveFlow(w, 'Level of care change entered with LS Forms: ' + rr, function (m) { lg.textContent = m + '...'; });
-      fr.remove();
-      var adm = await post('/admission/getadmissionsdatatable', { inquiry_id: P.inq, client_id: P.cid, profile: 'client', draw: 1 });
-      var newRow = (adm.data || []).find(function (a) { return /admitted/i.test(strip(a.status)); });
-      var ch = await chargesFrom(P.inq, tomorrow);
-      state.running = false;
-      lg.innerHTML = '<div style="background:#f0fdf4;border:2px solid #166534;border-radius:8px;padding:10px"><b>Done.</b> ' + esc(P.short) + ' moves to ' + esc(PROG[target].name) + ' on ' + mdy(tomorrow) + (newRow ? ' (new admission ' + newRow.id + ', ' + esc(strip(newRow.subprogram)) + ')' : '') + '.' +
-        '<br>LightningStep adds them to the new program\'s group on the calendar by itself. <b>Tell Mendy</b> to check they\'re off the old program\'s group from tomorrow.' +
-        (ch.length ? '<br><b>Charges already built from ' + mdy(tomorrow) + ':</b><br>' + ch.map(esc).join('<br>') : '') + '</div>' + billingNote(P, 'stepped to ' + PROG[target].name + ' from ' + mdy(tomorrow), rr, ch);
-      wireCopy();
+      pressed = true;
+      await approveFlow(w, 'Level of care change entered with LS Forms: ' + rr, function (m) { lg.textContent = m + '...'; }, '/admission/' + P.adm + '/edit');
     } catch (e) {
-      state.running = false; try { if (fr) fr.remove(); } catch (x) {}
-      lg.innerHTML = '<div style="background:#fef2f2;border:2px solid #b91c1c;border-radius:8px;padding:10px"><b>Stopped.</b> ' + esc(e.message) + '<br>Check the Admissions tab before trying again.</div>';
+      if (!pressed) {
+        state.running = false; try { if (fr) fr.remove(); } catch (x) {}
+        lg.innerHTML = '<div style="background:#fef2f2;border:2px solid #b91c1c;border-radius:8px;padding:10px"><b>Stopped.</b> ' + esc(e.message) + '<br>Check the Admissions tab before trying again.</div>';
+        return;
+      }
+      // After Save: the save may have worked all the same. Keep what went wrong, and look before saying anything.
+      trouble = e;
     }
+    // LightningStep's own admissions list decides: up to 10 reads, 1.5 seconds apart, until it shows an admission
+    // that was not there before, or this admission's status has changed. The frame stays until then.
+    lg.textContent = 'Checking that LightningStep shows the change...';
+    var ok = false, newRow;
+    for (var n = 0; n < 10 && !ok; n++) {
+      if (n) await sleep(1500);
+      try {
+        var adm = await post('/admission/getadmissionsdatatable', { inquiry_id: P.inq, client_id: P.cid, profile: 'client', draw: 1 });
+        var fresh = (adm.data || []).filter(function (a) { return !ids0[String(a.id)]; });
+        newRow = fresh.filter(function (a) { return /admitted/i.test(strip(a.status)); })[0] || fresh[0];
+        var cur = (adm.data || []).find(function (a) { return String(a.id) === P.adm; });
+        ok = !!newRow || !!(cur && strip(cur.status) !== st0);
+      } catch (x) {}
+    }
+    try { if (fr) fr.remove(); } catch (x) {}
+    if (!ok) {
+      state.running = false;
+      lg.innerHTML = '<div style="background:#fef2f2;border:2px solid #b91c1c;border-radius:8px;padding:10px"><b>LightningStep didn\'t confirm the level of care change.</b> Open the Admissions tab and look before you try again.' + sawLine(trouble) + '</div>';
+      return;
+    }
+    var ch = await chargesFrom(P.inq, tomorrow);
+    state.running = false;
+    lg.innerHTML = '<div style="background:#f0fdf4;border:2px solid #166534;border-radius:8px;padding:10px"><b>Done.</b> ' + esc(P.short) + ' moves to ' + esc(PROG[target].name) + ' on ' + mdy(tomorrow) + (newRow ? ' (new admission ' + newRow.id + ', ' + esc(strip(newRow.subprogram)) + ')' : '') + '.' +
+      '<br>LightningStep adds them to the new program\'s group on the calendar by itself. <b>Tell Mendy</b> to check they\'re off the old program\'s group from tomorrow.' +
+      (ch.length ? '<br><b>Charges already built from ' + mdy(tomorrow) + ':</b><br>' + ch.map(esc).join('<br>') : '') + '</div>' + billingNote(P, 'stepped to ' + PROG[target].name + ' from ' + mdy(tomorrow), rr, ch);
+    wireCopy();
   }
 
   function billingNote(P, what, rr, ch) {
@@ -1291,20 +1369,29 @@ var LC = (function () {
       fr = await frame('/admission/' + P.adm + '/poweredit');
       w = fr.contentWindow; $ = w.jQuery; d = w.document; await idle(w);
       var apb = [].find.call(d.querySelectorAll('button,a'), function (b) { return /^approve$/i.test(strip(b.textContent)) && vis(w, b); });
-      var applied = false;
+      var applied = false, trouble = null;
       if (apb) {
         apb.click();
-        await approveFlow(w, 'Wrong program from the first day, fixed with LS Forms: ' + rr, function (m) { lg.textContent = m + '...'; }).catch(function (e) { if (!/didn.t finish/.test(e.message)) throw e; });
+        // Approve was clicked, so the change may go through whatever happens next. Keep what went wrong, and let the admissions list decide.
+        try { await approveFlow(w, 'Wrong program from the first day, fixed with LS Forms: ' + rr, function (m) { lg.textContent = m + '...'; }, '/admission/' + P.adm + '/poweredit'); } catch (e2) { trouble = e2; }
         applied = true;
       }
+      // Has the new program landed in the admissions list? After an approval: up to 5 reads, 1.5 seconds apart, and
+      // a read that fails is tried again. With no approval: one read, as before. The frame stays until then.
+      var landed = false;
+      for (var n = 0; n < (applied ? 5 : 1) && !landed; n++) {
+        if (n) await sleep(1500);
+        try {
+          var adm = await post('/admission/getadmissionsdatatable', { inquiry_id: P.inq, client_id: P.cid, profile: 'client', draw: 1 });
+          var row = (adm.data || []).find(function (a) { return String(a.id) === P.adm; });
+          var nowProg = row ? strip(row.subprogram) : '';
+          landed = new RegExp(PROG[target].name.split(' ')[0].replace('.', '\\.'), 'i').test(nowProg) && !new RegExp('^' + P.program.replace(/[.()]/g, '\\$&') + '$', 'i').test(nowProg);
+        } catch (x) { if (!applied) throw x; }
+      }
       fr.remove();
-      var adm = await post('/admission/getadmissionsdatatable', { inquiry_id: P.inq, client_id: P.cid, profile: 'client', draw: 1 });
-      var row = (adm.data || []).find(function (a) { return String(a.id) === P.adm; });
-      var nowProg = row ? strip(row.subprogram) : '';
-      var landed = new RegExp(PROG[target].name.split(' ')[0].replace('.', '\\.'), 'i').test(nowProg) && !new RegExp('^' + P.program.replace(/[.()]/g, '\\$&') + '$', 'i').test(nowProg);
       if (!landed) {
         state.running = false;
-        lg.innerHTML = '<div style="background:#fffbeb;border:2px solid #d97706;border-radius:8px;padding:10px"><b>Request sent, waiting for approval.</b> LightningStep didn\'t let this login approve its own Power Edit' + (applied ? ' (or it hasn\'t applied yet)' : '') + '. Ask Mendy or Abigail to approve it. Then open this chart and click <b>Change level of care</b> again: it will pick up at fixing attendance and notes.</div>';
+        lg.innerHTML = '<div style="background:#fffbeb;border:2px solid #d97706;border-radius:8px;padding:10px"><b>Request sent, waiting for approval.</b> LightningStep didn\'t let this login approve its own Power Edit' + (applied ? ' (or it hasn\'t applied yet)' : '') + '. Ask Mendy or Abigail to approve it. Then open this chart and click <b>Change level of care</b> again: it will pick up at fixing attendance and notes.' + sawLine(trouble) + '</div>';
         sessionStorage.setItem('lslc-pending-' + P.cid, JSON.stringify({ target: target, from: curSub, rr: rr }));
         return;
       }
