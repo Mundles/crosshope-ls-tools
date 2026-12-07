@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.3.7
-// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Treatment plans and New letter (CrossHope letterhead in Word).
+// @version      2.4.0
+// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @match        https://restaurabh.sharepoint.com/sites/RestauraBH/*
@@ -92,7 +92,7 @@
 
   // Never print the button or the box.
   var st = document.createElement('style');
-  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd,#lsroi{display:none!important}}';
+  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd,#lsroi,#lsga{display:none!important}}';
   document.head.appendChild(st);
 
   var btn = document.createElement('button');
@@ -113,6 +113,7 @@
     bar.appendChild(mk('lslc-dc', 'Discharge', '#b91c1c', function () { LC.openDischarge(); }));
   }
   bar.appendChild(mk('lsroi-btn', 'ROI', '#4338ca', function () { openRoi(); }));
+  bar.appendChild(mk('lsga-btn', 'Group attendance', '#15803d', function () { GA.open(); }));
   var tpBtn = mk('lstp-btn', 'Treatment plans', '#0e7490', function () { TP.open(); });
   bar.appendChild(tpBtn);
   setTimeout(function () { try { TP.badge(tpBtn); } catch (e) {} }, 1500);
@@ -1487,7 +1488,8 @@ var LC = (function () {
       var re = /var at = "(\d+)";\s*var cid = "(\d+)";/g, mm, at = '0';
       while ((mm = re.exec(sh))) if (mm[2] === String(P.cid)) at = mm[1];
       if (at !== '1') {
-        var docId = (sh.match(/name="doc_id"[^>]*value="(\d+)"/) || [])[1] || '';
+        // 2.4.0: the screen sends 0 for a new mark and the note's own id when it changes a mark (recorded 7 Dec 2026).
+        var docId = at !== '0' ? ((sh.match(new RegExp('id="btnpart' + P.cid + '"[^>]*data-note_id="(\\d+)"')) || [])[1] || '0') : '0';
         await post('/groupsession/markattendii', { attendancetype_id: 1, groupsession_id: right.id, secprovider_id: 0, client_id: P.cid, doc_id: docId });
         await sleep(1200);
         sh = await (await fetch('/groupsession/' + right.id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
@@ -1729,6 +1731,304 @@ var TP = (function () {
   }
 
   return { open: open, badge: badge, load: load, reviewDate: reviewDate, expected: expected };
+})();
+
+// ---------- Group attendance (2.4.0) ----------
+// For the clinician. Marks PHP or IOP group attendance on LightningStep's own session screen route, under her own
+// sign-in, so the group notes carry her name. Recorded and verified 7 Dec 2026 (Playwright, Demo patient):
+//   POST /groupsession/markattendii {attendancetype_id 1 Present | 2 Absent, Excused | 3 Absent, Unexcused,
+//     groupsession_id, secprovider_id 0, client_id, doc_id}. doc_id is 0 for a new mark (LightningStep makes the
+//     group note) and the note's own id when a mark is changed (the same note is kept).
+//   Present also marks the census day attended and makes the attendance row the biller sees (or reuses the one the
+//   front desk made at check-in). Absent takes the census mark and that attendance row away, even when the front desk
+//   checked the person in. Absent back to Present makes a new attendance row and keeps the note.
+//   POST /groupsession/enrollclient {groupsession_id, client_id, groupdef_id, groupname} adds someone to the group list.
+//   GET /groupsession/create/<groupdef> (37 PHP, 2 IOP) makes TODAY's session at once, with the right times and
+//     length, the clicker as Provider #1 and today's census on its list. Only today: there is no date on it.
+// Absent is refused here once the day is billed (the Attendance page shows "Charged"): the attendance row would go
+// and leave the charge with nothing behind it. Tell Malky and Mendy instead.
+var GA = (function () {
+  var $id = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var tok = function () { return document.querySelector('meta[name="csrf-token"]').content; };
+  var t12 = function (hm) { var m = String(hm || '').match(/^(\d{1,2}):(\d{2})/); if (!m) return String(hm || ''); var h = +m[1] % 24; return (h % 12 || 12) + ':' + m[2] + ' ' + (h < 12 ? 'AM' : 'PM'); };
+  var usDate = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[2] + '/' + m[3] + '/' + m[1] : String(iso || ''); };
+  var COLOR = '#15803d';
+  var LOC = 21;
+  var PKEY = 'lsga-program';
+    var ATT_PROGRAMS = { PHP: { service: 219, groupdef: 37 }, IOP: { service: 20, groupdef: 2 } };
+    var ATT_MARK = { 0: '', 1: 'Present', 2: 'Absent, excused', 3: 'Absent, unexcused' };
+    var attStrip = function (s) { return String(s == null ? '' : s).replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#039;|&#39;/g, "'").replace(/\s+/g, ' ').trim(); };
+    // "PHP", "IOP" or '' for any program name ("PHP.", "IOP. 1", "IOP (Cross Hope by Restaura)", "OBOT/OP" -> '')
+    var attProgram = function (name) { var m = String(name || '').trim().match(/^(PHP|IOP)\b/i); return m ? m[1].toUpperCase() : ''; };
+    // One key for a person's name, whatever the order: "Wizardtest, Demo", "demo wizardtest", "wizardtest|demo" -> "demo|wizardtest"
+    var attNameKey = function (name) {
+      var s = String(name || '').toLowerCase();
+      var parts;
+      if (s.indexOf('|') > -1) parts = s.split('|').reverse();
+      else if (s.indexOf(',') > -1) { var c = s.split(','); parts = [c.slice(1).join(' '), c[0]]; }
+      else parts = s.split(/\s+/);
+      var w = parts.join(' ').replace(/[^a-z\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+      return w.length ? w[0] + '|' + w[w.length - 1] : '';
+    };
+    // "Wizardtest, Demo" -> "Demo W."
+    var attShort = function (name) {
+      var s = attStrip(name), first, last;
+      if (s.indexOf(',') > -1) { last = s.split(',')[0].trim(); first = s.split(',').slice(1).join(' ').trim(); }
+      else { var w = s.split(/\s+/); first = w[0] || ''; last = w[w.length - 1] || ''; }
+      first = first.split(/\s+/)[0] || '';
+      return (first + ' ' + (last ? last.charAt(0).toUpperCase() + '.' : '')).trim();
+    };
+    function parseEnrolledRows(rows) {
+      return (rows || []).map(function (r) {
+        var sel = String(r.program || '');
+        var svc = (sel.match(/<option value='(\d+)'[^>]*selected/) || sel.match(/value='(\d+)'/) || [])[1];
+        return { censusId: Number(r.census_id) || Number((String(r.enrollbutton || '').match(/value='(\d+)'/) || [])[1]) || 0, name: attStrip(r.name), program: attProgram(r.programname), programName: attStrip(r.programname), serviceId: Number(svc) || 0, attended: false, charged: false };
+      }).filter(function (x) { return x.censusId; });
+    }
+    function parseAttendedRows(rows) {
+      return (rows || []).map(function (r) {
+        var b = String(r.unenrollbutton || '');
+        return { censusId: Number((b.match(/value='(\d+)'/) || [])[1]) || 0, name: attStrip(r.name), program: attProgram(r.programname), programName: attStrip(r.programname), hours: attStrip(r.totalhours), attended: true, charged: /Charged/i.test(b) || /\bdisabled\b/.test(b.split('>')[0]) };
+      }).filter(function (x) { return x.censusId; });
+    }
+    // The day's PHP and IOP sessions at one location, from listsupervisor's answer.
+    function pickSessions(answer, locationId) {
+      var list = (answer && answer.groupsessions) || [];
+      if (!Array.isArray(list)) list = Object.keys(list).map(function (k) { return list[k]; });
+      var out = { PHP: [], IOP: [] };
+      list.forEach(function (s) {
+        if (locationId && Number(s.location_id) !== Number(locationId)) return;
+        var p = attProgram(s.groupname);
+        if (p) out[p].push({ id: Number(s.id), date: String(s.datedoc || '').slice(0, 10), start: String(s.timestart || ''), stop: String(s.timestop || ''), groupName: attStrip(s.groupname), provider: attStrip(s.providername) });
+      });
+      return out;
+    }
+    // Everyone enrolled in a session, from the session page's html.
+    function parseSessionRoster(html) {
+      html = String(html || '');
+      var out = [], seen = {}, re = /var at = "(\d+)";\s*var cid = "(\d+)";/g, m;
+      while ((m = re.exec(html))) {
+        var cid = m[2]; if (seen[cid]) continue; seen[cid] = 1;
+        var nm = '', a, reA = new RegExp('<a href="/client/index/' + cid + '\\?section=notes">([^<]*)</a>', 'g');
+        while ((a = reA.exec(html))) { if (attStrip(a[1])) { nm = attStrip(a[1]); break; } }
+        var inq = (html.match(new RegExp('data-client_id="' + cid + '" data-inquiry_id="(\\d+)"')) || [])[1] || '';
+        var note = (html.match(new RegExp('id="btnpart' + cid + '"[^>]*data-note_id="(\\d+)"')) || html.match(new RegExp('btngoedit' + cid + '"[^>]*data-note_id="(\\d+)"')) || [])[1] || '0';
+        out.push({ clientId: Number(cid), inquiryId: Number(inq) || 0, name: nm, mark: Number(m[1]), noteId: Number(note) || 0 });
+      }
+      return out;
+    }
+    // One row per person for a day and program: the census (marked or not) joined to the session's roster by name.
+    function joinAttendance(enrolled, attended, roster, program) {
+      var rows = [], byKey = {};
+      enrolled.concat(attended).forEach(function (c) {
+        if (program && c.program !== program) return;
+        var k = attNameKey(c.name);
+        if (byKey[k]) return; // the same person can't be both: the first answer wins
+        var r = { key: k, name: c.name, short: attShort(c.name), program: c.program, censusId: c.censusId, serviceId: c.serviceId || 0, attended: c.attended, charged: c.charged, hours: c.hours || '', clientId: 0, inquiryId: 0, mark: 0, noteId: 0, enrolled: false };
+        byKey[k] = r; rows.push(r);
+      });
+      (roster || []).forEach(function (p) {
+        var k = attNameKey(p.name), r = byKey[k];
+        if (!r) { r = { key: k, name: p.name, short: attShort(p.name), program: program || '', censusId: 0, serviceId: 0, attended: false, charged: false, hours: '', notOnCensus: true }; byKey[k] = r; rows.push(r); }
+        r.clientId = p.clientId; r.inquiryId = p.inquiryId; r.mark = p.mark; r.noteId = p.noteId; r.enrolled = true;
+      });
+      rows.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0; });
+      return rows;
+    }
+  var state = { running: false, date: '', program: 'PHP', rows: [], sessions: { PHP: [], IOP: [] }, msg: '' };
+  try { var sp = localStorage.getItem(PKEY); if (sp === 'PHP' || sp === 'IOP') state.program = sp; } catch (e) {}
+
+  function todayCT() {
+    var p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    var g = function (t) { return (p.find(function (x) { return x.type === t; }) || {}).value; };
+    return g('year') + '-' + g('month') + '-' + g('day');
+  }
+  async function send(method, url, body) {
+    var t = tok();
+    var r = await fetch(url, { method: method, credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': t, 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, body: body ? new URLSearchParams(Object.assign({ _token: t }, body)) : undefined });
+    var txt = ''; try { txt = await r.text(); } catch (e) {}
+    var j = null; try { j = JSON.parse(txt); } catch (e) {}
+    return { ok: r.ok, status: r.status, json: j };
+  }
+  async function readJson(url, body) {
+    var r = await send('POST', url, body);
+    if (!r.ok || !r.json) throw new Error('LightningStep didn\'t answer ' + url + ' (' + (r.status || 'no answer') + ').');
+    return r.json;
+  }
+  function session() { return (state.sessions[state.program] || [])[0] || null; }
+
+  async function load() {
+    var date = state.date, p = state.program;
+    var body = { location_id: LOC, datechosen: date, service_id: 0, draw: 1, start: 0, length: 2000 };
+    var res = await Promise.all([
+      readJson('/attendance/enrolleddatatable', body),
+      readJson('/attendance/attendeddatatable', body),
+      readJson('/groupsession/listsupervisor', { datestart: date, dateend: date, provider_id: 0, location_id: LOC, subprogram_id: 0 })
+    ]);
+    state.sessions = pickSessions(res[2], LOC);
+    var s = session(), roster = [];
+    if (s) {
+      var h = await (await fetch('/groupsession/' + s.id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
+      roster = parseSessionRoster(h);
+    }
+    var rows = joinAttendance(parseEnrolledRows(res[0].data), parseAttendedRows(res[1].data), roster, p);
+    if (date === todayCT() && rows.some(function (r) { return !r.clientId && !r.notOnCensus; })) {
+      try {
+        var c = await readJson('/home/census', { draw: 1, start: 0, length: 2000, 'programfilter[]': 0 });
+        var ids = {};
+        (c.data || []).forEach(function (r) { if (/cross\s*hope/i.test(String(r.location || ''))) ids[attNameKey(r.lnamefname)] = { clientId: Number(r.client_id), inquiryId: Number(r.inquiry_id) }; });
+        rows.forEach(function (r) { if (!r.clientId && ids[r.key]) { r.clientId = ids[r.key].clientId; r.inquiryId = ids[r.key].inquiryId; } });
+      } catch (e) {}
+    }
+    state.rows = rows;
+  }
+
+  function markBtn(r, t, label) {
+    var on = r.mark === t;
+    var col = t === 1 ? '#15803d' : t === 2 ? '#b45309' : '#b91c1c';
+    return '<button type="button" data-cid="' + r.clientId + '" data-t="' + t + '" style="padding:5px 10px;border-radius:6px;cursor:pointer;font-weight:600;border:2px solid ' + col + ';' + (on ? 'background:' + col + ';color:#fff' : 'background:#fff;color:' + col) + '"' + (on ? ' disabled' : '') + '>' + label + '</button>';
+  }
+  function rowHtml(r) {
+    var who = esc(r.short) + (r.attended && !r.mark ? ' <span style="font-size:12px;color:#0369a1">(checked in)</span>' : '') + (r.charged ? ' <span style="font-size:12px;background:#fee2e2;color:#991b1b;border-radius:4px;padding:0 5px">Billed</span>' : '');
+    var cells;
+    if (r.notOnCensus) cells = '<td colspan="3" style="color:#b91c1c;padding:6px 4px">Not on the ' + esc(state.program) + ' census that day. Ask Mendy.</td>';
+    else if (!r.enrolled) cells = '<td colspan="3" style="padding:6px 4px">' + (r.clientId && session() ? '<button type="button" data-add="' + r.clientId + '" style="padding:5px 10px;border-radius:6px;border:1px solid #0369a1;background:#fff;color:#0369a1;cursor:pointer">Add to this group</button>' : '<span style="color:#b45309">Not on this group\'s list. Ask Mendy.</span>') + '</td>';
+    else cells = '<td style="padding:6px 4px">' + markBtn(r, 1, 'Present') + '</td><td style="padding:6px 4px">' + markBtn(r, 2, 'Absent excused') + '</td><td style="padding:6px 4px">' + markBtn(r, 3, 'Absent unexcused') + '</td>';
+    var note = r.noteId ? '<a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open note</a>' : '';
+    return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td>' + cells + '<td style="padding:6px 4px">' + note + '</td></tr>';
+  }
+  function draw() {
+    var body = $id('lsga-body'); if (!body) return;
+    var p = state.program, s = state.sessions[p] || [], today = state.date === todayCT();
+    [].forEach.call(document.querySelectorAll('#lsga [data-prog]'), function (b) { var on = b.getAttribute('data-prog') === p; b.style.background = on ? COLOR : '#fff'; b.style.color = on ? '#fff' : COLOR; });
+    var html = state.msg ? '<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + state.msg + '</div>' : '';
+    if (!s.length) {
+      html += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + p + ' group is set up for ' + usDate(state.date) + '.' +
+        (today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It opens the new group with you as the provider and today\'s ' + p + ' patients on its list. Then click Group attendance again.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
+    } else {
+      var x = s[0];
+      html += '<div style="margin-top:8px;color:#444">' + esc(x.groupName) + ', ' + esc(t12(x.start)) + ' to ' + esc(t12(x.stop)) + '. Provider: ' + esc(x.provider || 'none') + '. <a href="/groupsession/' + x.id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the group</a>' + (s.length > 1 ? ' <b style="color:#b91c1c">(' + s.length + ' ' + p + ' groups that day: tell Mendy before marking)</b>' : '') + '</div>';
+    }
+    var rows = state.rows || [];
+    var unmarked = rows.filter(function (r) { return r.enrolled && !r.notOnCensus && !r.mark; });
+    var marked = rows.filter(function (r) { return r.mark; }).length;
+    html += '<div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><span style="color:#555">' + marked + ' of ' + rows.filter(function (r) { return !r.notOnCensus; }).length + ' marked</span>' +
+      (s.length && unmarked.length ? '<button type="button" id="lsga-all" style="padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Mark the ' + unmarked.length + ' not marked Present</button>' : '') + '</div>';
+    html += rows.length ? '<table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:15px">' + rows.map(rowHtml).join('') + '</table>' : '<div style="color:#777;margin-top:8px">Nobody on the ' + p + ' census that day.</div>';
+    body.innerHTML = html;
+    var mk = $id('lsga-make'); if (mk) mk.onclick = makeToday;
+    var all = $id('lsga-all'); if (all) all.onclick = function () { markAll(unmarked); };
+    [].forEach.call(body.querySelectorAll('button[data-t]'), function (b) { b.onclick = function () { mark(Number(b.getAttribute('data-cid')), Number(b.getAttribute('data-t'))); }; });
+    [].forEach.call(body.querySelectorAll('button[data-add]'), function (b) { b.onclick = function () { add(Number(b.getAttribute('data-add'))); }; });
+  }
+  async function refresh(msg) {
+    var body = $id('lsga-body'); if (!body) return;
+    if (msg !== undefined) state.msg = msg;
+    body.innerHTML = '<div style="color:#555;margin-top:10px">Reading LightningStep...</div>';
+    try { await load(); draw(); }
+    catch (e) { body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message) + ' Make sure you are signed in, then click Check again.</div>'; }
+  }
+  function byClient(cid) { return (state.rows || []).filter(function (r) { return r.clientId === cid; })[0]; }
+
+  // One mark, read back from the session page. Returns '' when it took, or the problem.
+  async function markOne(r, t) {
+    var s = session();
+    if (!s) return 'no group that day';
+    if (t !== 1 && r.charged) return r.short + '\'s day is already billed. Tell Malky and Mendy before changing it.';
+    var a = await send('POST', '/groupsession/markattendii', { attendancetype_id: t, groupsession_id: s.id, secprovider_id: 0, client_id: r.clientId, doc_id: r.mark ? (r.noteId || 0) : 0 });
+    if (!a.ok) return 'LightningStep didn\'t take the mark for ' + r.short + ' (' + a.status + ').';
+    return '';
+  }
+  async function mark(cid, t) {
+    if (state.running) return;
+    var r = byClient(cid); if (!r || r.mark === t) return;
+    if (t !== 1 && r.charged) { state.msg = '<span style="color:#b91c1c">' + esc(r.short) + '\'s day is already billed. Tell Malky and Mendy before changing it.</span>'; draw(); return; }
+    if (r.mark && !confirm('Change ' + r.short + ' from ' + ATT_MARK[r.mark] + ' to ' + ATT_MARK[t] + '? The same note is kept.' + (t !== 1 ? ' The day comes off the census and out of billing.' : ''))) return;
+    state.running = true;
+    try {
+      var err = await markOne(r, t);
+      await load();
+      var now = byClient(cid);
+      if (err) state.msg = '<span style="color:#b91c1c">' + esc(err) + '</span>';
+      else if (now && now.mark === t) state.msg = '<b style="color:#15803d">' + esc(r.short) + ': ' + esc(ATT_MARK[t]) + '.</b>' + (now.noteId ? ' <a href="/groupnote/' + now.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the note</a> to write and sign it.' : '');
+      else state.msg = '<span style="color:#b91c1c">' + esc(r.short) + ' doesn\'t show as ' + esc(ATT_MARK[t]) + ' yet. Click Check again, then tell Mendy if it still doesn\'t.</span>';
+      draw();
+    } catch (e) { state.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw(); }
+    finally { state.running = false; }
+  }
+  async function markAll(list) {
+    if (state.running || !list.length) return;
+    if (!confirm('Mark these ' + list.length + ' Present in the ' + state.program + ' group on ' + usDate(state.date) + '?\n\n' + list.map(function (r) { return r.short; }).join(', '))) return;
+    state.running = true;
+    var bad = [];
+    try {
+      for (var i = 0; i < list.length; i++) {
+        state.msg = 'Marking ' + (i + 1) + ' of ' + list.length + '...'; draw();
+        var err = await markOne(list[i], 1); if (err) bad.push(err);
+      }
+      await load();
+      var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== 1; });
+      state.msg = missed.length || bad.length ? '<span style="color:#b91c1c">' + (list.length - missed.length) + ' of ' + list.length + ' marked Present. Not marked: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">All ' + list.length + ' marked Present.</b> Open each note to write and sign it.';
+      draw();
+    } catch (e) { state.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw(); }
+    finally { state.running = false; }
+  }
+  async function add(cid) {
+    if (state.running) return;
+    var r = byClient(cid), s = session(); if (!r || !s) return;
+    state.running = true;
+    try {
+      var a = await send('POST', '/groupsession/enrollclient', { groupsession_id: s.id, client_id: cid, groupdef_id: ATT_PROGRAMS[state.program].groupdef, groupname: s.groupName });
+      await load();
+      var now = byClient(cid);
+      state.msg = now && now.enrolled ? esc(r.short) + ' is on the group list. Mark them now.' : '<span style="color:#b91c1c">Couldn\'t add ' + esc(r.short) + ' (' + a.status + '). Tell Mendy.</span>';
+      draw();
+    } catch (e) { state.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw(); }
+    finally { state.running = false; }
+  }
+  async function makeToday() {
+    if (state.running || state.date !== todayCT()) return;
+    var p = state.program;
+    state.running = true;
+    try {
+      // Check again right before: never make a second group for the same day.
+      await load();
+      if ((state.sessions[p] || []).length) { state.msg = 'Today\'s ' + p + ' group is already there.'; draw(); return; }
+      if (!confirm('Make today\'s ' + p + ' group? You will be its provider.')) return;
+      location.href = '/groupsession/create/' + ATT_PROGRAMS[p].groupdef;
+    } finally { state.running = false; }
+  }
+
+  function open() {
+    var old = $id('lsga');
+    if (old) { if (!state.running) old.remove(); return; }
+    state.date = todayCT(); state.msg = '';
+    var b = document.createElement('div'); b.id = 'lsga';
+    b.style.cssText = 'position:fixed;top:40px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(820px,96vw);max-height:88vh;overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
+    b.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">Group attendance</b><span><button type="button" id="lsga-again" style="border:1px solid #ccc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;margin-right:6px">Check again</button><button type="button" id="lsga-x" style="font-size:22px;border:0;background:none;cursor:pointer" title="Close">&times;</button></span></div>' +
+      '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Day: <input type="date" id="lsga-date" max="' + state.date + '" value="' + state.date + '" style="font-size:15px;padding:3px 6px">' +
+      '<button type="button" data-prog="PHP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">PHP</button><button type="button" data-prog="IOP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">IOP</button></div>' +
+      '<div id="lsga-body"></div>' +
+      '<div style="margin-top:12px;color:#555;font-size:13px">Present makes the group note for you to write and sign (Open note), and counts the day for billing. Absent takes the day off the census and out of billing. "(checked in)" means the front desk checked them in. Mark them here too.</div>';
+    document.body.appendChild(b);
+    $id('lsga-x').onclick = function () { if (state.running) { alert('Still working. Please wait until it finishes.'); return; } b.remove(); };
+    $id('lsga-again').onclick = function () { if (!state.running) refresh(''); };
+    $id('lsga-date').onchange = function () {
+      var v = this.value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > todayCT()) { this.value = state.date; return; }
+      state.date = v; refresh('');
+    };
+    [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = function () {
+      if (state.running) return;
+      state.program = x.getAttribute('data-prog');
+      try { localStorage.setItem(PKEY, state.program); } catch (e) {}
+      refresh('');
+    }; });
+    refresh('');
+  }
+
+  return { open: open, busy: function () { return !!state.running; }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
 })();
 
 if (location.hostname === 'chtc.lightningstep.com') { try { LC.notePages(); } catch (e) {} }
