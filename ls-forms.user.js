@@ -1836,7 +1836,7 @@ var GA = (function () {
       rows.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0; });
       return rows;
     }
-  var state = { running: false, date: '', program: 'PHP', rows: [], sessions: { PHP: [], IOP: [] }, msg: '' };
+  var state = { running: false, gen: 0, date: '', program: 'PHP', rows: [], sessions: { PHP: [], IOP: [] }, msg: '' };
   try { var sp = localStorage.getItem(PKEY); if (sp === 'PHP' || sp === 'IOP') state.program = sp; } catch (e) {}
 
   function todayCT() {
@@ -1858,16 +1858,23 @@ var GA = (function () {
   }
   function session() { return (state.sessions[state.program] || [])[0] || null; }
 
-  async function load() {
-    var date = state.date, p = state.program;
+  // Reads one day and program. reload() keeps the answer only if that day and program are still the chosen ones,
+  // so a slow earlier read can't overwrite a newer one (seen in the 7 Dec test).
+  async function reload() {
+    var gen = ++state.gen, date = state.date, p = state.program;
+    var r = await load(date, p);
+    if (gen !== state.gen || date !== state.date || p !== state.program) return false;
+    state.sessions = r.sessions; state.rows = r.rows; return true;
+  }
+  async function load(date, p) {
     var body = { location_id: LOC, datechosen: date, service_id: 0, draw: 1, start: 0, length: 2000 };
     var res = await Promise.all([
       readJson('/attendance/enrolleddatatable', body),
       readJson('/attendance/attendeddatatable', body),
       readJson('/groupsession/listsupervisor', { datestart: date, dateend: date, provider_id: 0, location_id: LOC, subprogram_id: 0 })
     ]);
-    state.sessions = pickSessions(res[2], LOC);
-    var s = session(), roster = [];
+    var sessions = pickSessions(res[2], LOC);
+    var s = (sessions[p] || [])[0], roster = [];
     if (s) {
       var h = await (await fetch('/groupsession/' + s.id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
       roster = parseSessionRoster(h);
@@ -1881,7 +1888,7 @@ var GA = (function () {
         rows.forEach(function (r) { if (!r.clientId && ids[r.key]) { r.clientId = ids[r.key].clientId; r.inquiryId = ids[r.key].inquiryId; } });
       } catch (e) {}
     }
-    state.rows = rows;
+    return { sessions: sessions, rows: rows };
   }
 
   function markBtn(r, t, label) {
@@ -1926,7 +1933,7 @@ var GA = (function () {
     var body = $id('lsga-body'); if (!body) return;
     if (msg !== undefined) state.msg = msg;
     body.innerHTML = '<div style="color:#555;margin-top:10px">Reading LightningStep...</div>';
-    try { await load(); draw(); }
+    try { if (await reload()) draw(); }
     catch (e) { body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message) + ' Make sure you are signed in, then click Check again.</div>'; }
   }
   function byClient(cid) { return (state.rows || []).filter(function (r) { return r.clientId === cid; })[0]; }
@@ -1948,7 +1955,7 @@ var GA = (function () {
     state.running = true;
     try {
       var err = await markOne(r, t);
-      await load();
+      await reload();
       var now = byClient(cid);
       if (err) state.msg = '<span style="color:#b91c1c">' + esc(err) + '</span>';
       else if (now && now.mark === t) state.msg = '<b style="color:#15803d">' + esc(r.short) + ': ' + esc(ATT_MARK[t]) + '.</b>' + (now.noteId ? ' <a href="/groupnote/' + now.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the note</a> to write and sign it.' : '');
@@ -1967,7 +1974,7 @@ var GA = (function () {
         state.msg = 'Marking ' + (i + 1) + ' of ' + list.length + '...'; draw();
         var err = await markOne(list[i], 1); if (err) bad.push(err);
       }
-      await load();
+      await reload();
       var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== 1; });
       state.msg = missed.length || bad.length ? '<span style="color:#b91c1c">' + (list.length - missed.length) + ' of ' + list.length + ' marked Present. Not marked: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">All ' + list.length + ' marked Present.</b> Open each note to write and sign it.';
       draw();
@@ -1980,7 +1987,7 @@ var GA = (function () {
     state.running = true;
     try {
       var a = await send('POST', '/groupsession/enrollclient', { groupsession_id: s.id, client_id: cid, groupdef_id: ATT_PROGRAMS[state.program].groupdef, groupname: s.groupName });
-      await load();
+      await reload();
       var now = byClient(cid);
       state.msg = now && now.enrolled ? esc(r.short) + ' is on the group list. Mark them now.' : '<span style="color:#b91c1c">Couldn\'t add ' + esc(r.short) + ' (' + a.status + '). Tell Mendy.</span>';
       draw();
@@ -1993,7 +2000,7 @@ var GA = (function () {
     state.running = true;
     try {
       // Check again right before: never make a second group for the same day.
-      await load();
+      await reload();
       if ((state.sessions[p] || []).length) { state.msg = 'Today\'s ' + p + ' group is already there.'; draw(); return; }
       if (!confirm('Make today\'s ' + p + ' group? You will be its provider.')) return;
       location.href = '/groupsession/create/' + ATT_PROGRAMS[p].groupdef;
