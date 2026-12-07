@@ -1909,7 +1909,8 @@ var GA = (function () {
     var body = $id('lsga-body'); if (!body) return;
     var p = state.program, s = state.sessions[p] || [], today = state.date === todayCT();
     [].forEach.call(document.querySelectorAll('#lsga [data-prog]'), function (b) { var on = b.getAttribute('data-prog') === p; b.style.background = on ? COLOR : '#fff'; b.style.color = on ? '#fff' : COLOR; });
-    var html = state.msg ? '<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + state.msg + '</div>' : '';
+    var html = '<div id="lsga-day" data-day="' + esc(state.date) + '" data-prog="' + p + '" style="margin-top:6px">Showing <b>' + p + ', ' + esc(usDate(state.date)) + '</b></div>';
+    html += state.msg ? '<div id="lsga-msg" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + state.msg + '</div>' : '';
     if (!s.length) {
       html += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + p + ' group is set up for ' + usDate(state.date) + '.' +
         (today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It opens the new group with you as the provider and today\'s ' + p + ' patients on its list. Then click Group attendance again.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
