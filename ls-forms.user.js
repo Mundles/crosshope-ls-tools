@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.4.0
+// @version      2.4.1
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -1838,6 +1838,15 @@ var GA = (function () {
       rows.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0; });
       return rows;
     }
+    // A past day is only safe to mark when the patient's newest admission had already started by then. LightningStep
+    // files a new group note on the patient's CURRENT admission (seen 3 Dec 2026: Nickolas C.'s October notes landed on
+    // his November admission), so a day from an earlier admission would get its note on the wrong one.
+    // rows: /admission/getadmissionsdatatable's data (dateadmission 'YYYY-MM-DD', status). Returns the later start date, or ''.
+    function admissionStartedAfter(rows, day) {
+      var later = (rows || []).filter(function (a) { return !/error/i.test(attStrip(a.status)) && /^\d{4}-\d{2}-\d{2}/.test(String(a.dateadmission || '')) && String(a.dateadmission).slice(0, 10) > day; })
+        .map(function (a) { return String(a.dateadmission).slice(0, 10); }).sort();
+      return later.length ? later[later.length - 1] : '';
+    }
   var state = { running: false, gen: 0, date: '', program: 'PHP', rows: [], sessions: { PHP: [], IOP: [] }, msg: '' };
   try { var sp = localStorage.getItem(PKEY); if (sp === 'PHP' || sp === 'IOP') state.program = sp; } catch (e) {}
 
@@ -1946,6 +1955,13 @@ var GA = (function () {
     var s = session();
     if (!s) return 'no group that day';
     if (t !== 1 && r.charged) return r.short + '\'s day is already billed. Tell Malky and Mendy before changing it.';
+    if (state.date < todayCT()) {
+      // A past day: only when the patient's newest admission had started by then (see admissionStartedAfter). Fails closed.
+      var adm = await send('POST', '/admission/getadmissionsdatatable', { inquiry_id: r.inquiryId, client_id: r.clientId, profile: 'client', draw: 1 });
+      if (!adm.ok || !adm.json || !Array.isArray(adm.json.data)) return 'Couldn\'t read ' + r.short + '\'s admissions, so this past day wasn\'t marked. Try again, or ask Mendy.';
+      var later = admissionStartedAfter(adm.json.data, state.date);
+      if (later) return r.short + ' has a newer admission (from ' + usDate(later) + '). LightningStep would put this day\'s note on the newer admission, so it wasn\'t marked. Ask Mendy.';
+    }
     var a = await send('POST', '/groupsession/markattendii', { attendancetype_id: t, groupsession_id: s.id, secprovider_id: 0, client_id: r.clientId, doc_id: r.mark ? (r.noteId || 0) : 0 });
     if (!a.ok) return 'LightningStep didn\'t take the mark for ' + r.short + ' (' + a.status + ').';
     return '';
