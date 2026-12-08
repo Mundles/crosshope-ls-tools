@@ -10,8 +10,22 @@ people, so the C.A. panel and Review & sign can be clicked through end to end wi
 | `flow_php` (`PROG=PHP`) | A PHP day: real PHP notes store service 0 and are not refused (2.5.3) |
 | `flow_existing` | Notes that already have text: own-shape notes rewritten, hand-written kept, a note naming the other program's service refused |
 | `flow_ind` | Start individual note opens the new-note address in a new tab |
-| `flow_caonly`, `flow_both` | C.A. Tools alone shows one button; with LS Forms installed too, still one button |
-| `flow_ca` | Screenshots of the whole C.A. run (for guides), no checks |
+| `flow_caonly`, `flow_both` | C.A. Tools alone shows one button, in the middle of the top bar (20px, panel opens below it; bottom right on a page with no top bar); with LS Forms installed too, still one button |
+| `flow_ca` | Screenshots of the whole C.A. run, no checks |
+| `guide_shots` | The pictures for the C.A. guide (run once with `SCRIPTS=ca/ca-tools.user.js`, once with `SCRIPTS=ls-forms.user.js`); see `tools/guide/` |
 
 Settings: `SCRIPTS` (comma list of script paths, relative to the repo), `PROG` (IOP or PHP), `CHROME` (Chrome path),
 `SHOTS` (where screenshots go). Needs `pip install playwright` and Chrome or `playwright install chromium`.
+
+## The C.A. guide (Word + PDF)
+
+```bash
+rm -rf /tmp/guide-shots
+SCRIPTS=ca/ca-tools.user.js SHOTS=/tmp/guide-shots python3 run_mock.py guide_shots
+SCRIPTS=ls-forms.user.js     SHOTS=/tmp/guide-shots python3 run_mock.py guide_shots
+SHOTS=/tmp/guide-shots OUT=/tmp/guide-pics python3 ../../tools/guide/annotate.py
+PICS=/tmp/guide-pics OUT=/tmp/guide-out node ../../tools/guide/build_guide.js
+soffice --headless --convert-to pdf --outdir /tmp/guide-out "/tmp/guide-out/CrossHope Group Notes Guide - for CA and Review and Sign.docx"
+```
+`tools/guide/dock_icon.png` is the LightningStep icon in Christy's Dock (8 Dec 2026). A mark can name its number's side
+(`[3, '#lsca-who', 'top']`) when the picture is crowded.
