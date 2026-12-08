@@ -41,4 +41,10 @@ def verify(S, errs):
     if not by[4]['data'].startswith('Client was absent from group today') or by[4]['part'] != 'N/A': bad.append('Cal not the absence line')
     if by[4]['objs']: bad.append('Cal kept objectives %s' % sorted(by[4]['objs']))
     if 'Individual participation and response: TEST line 1 after the fix.' not in by[1]['data']: bad.append('Demo not rewritten after the fix')
+    # Every save must send the note's stored service back unchanged (PHP 0, IOP 20). Real PHP and IOP note forms
+    # carry service_id as a hidden field and the same 26 fields (checked on notes 6263, 6294, 6176, 8 Dec).
+    want = '0'  # run with PROG=PHP (flow_switch checks IOP's 20)
+    sent = sorted({v for n in S['notes'].values() for v in n.get('posted_svc', [])})
+    if not sent: bad.append('no note saves seen')
+    elif sent != [want]: bad.append('note saves sent service %s, want only %s' % (sent, want))
     return bad

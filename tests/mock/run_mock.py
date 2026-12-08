@@ -123,6 +123,7 @@ def handle(route, req):
     m = re.match(r'^/groupnote/(\d+)$', path)
     if m and req.method == 'POST':
         n = S['notes'][int(m.group(1))]
+        n.setdefault('posted_svc', []).append(prm.get('service_id'))  # the real form sends service_id as a hidden field
         if not n['signed']:
             n['data'] = prm.get('data', n['data']); n['part'] = prm.get('participation', n['part']); n['topic'] = prm.get('topic', n['topic'])
             if prm.get('dss') == '1': n['signed'] = True

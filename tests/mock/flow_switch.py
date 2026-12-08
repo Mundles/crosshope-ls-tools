@@ -40,4 +40,6 @@ def verify(S, errs):
     if not by[4]['data'].startswith('Client was absent from group today') or by[4]['part'] != 'N/A': bad.append('Cal not the absence line')
     if by[4]['objs']: bad.append('Cal kept objectives %s' % sorted(by[4]['objs']))
     if 'Individual participation and response: TEST line 1 after the fix.' not in by[1]['data']: bad.append('Demo not rewritten after the fix')
+    sent = sorted({v for n in S['notes'].values() for v in n.get('posted_svc', [])})
+    if sent != ['20']: bad.append('IOP note saves sent service %s, want only 20' % sent)
     return bad

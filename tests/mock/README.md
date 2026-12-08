@@ -7,7 +7,7 @@ people, so the C.A. panel and Review & sign can be clicked through end to end wi
 | Flow | What it proves |
 |---|---|
 | `flow_switch` | Absent → Here and Here → Absent after notes were written; the absent note gets the absence line, N/A and no objectives (2.5.1) |
-| `flow_php` (`PROG=PHP`) | A PHP day: real PHP notes store service 0 and are not refused (2.5.3) |
+| `flow_php` (`PROG=PHP`) | A PHP day: real PHP notes store service 0 and are not refused (2.5.3), and every note save sends service 0 back unchanged |
 | `flow_existing` | Notes that already have text: own-shape notes rewritten, hand-written kept, a note naming the other program's service refused |
 | `flow_ind` | Start individual note opens the new-note address in a new tab |
 | `flow_caonly`, `flow_both` | C.A. Tools alone shows one button, in the middle of the top bar (20px, panel opens below it; bottom right on a page with no top bar); with LS Forms installed too, still one button |
@@ -29,3 +29,9 @@ soffice --headless --convert-to pdf --outdir /tmp/guide-out "/tmp/guide-out/Cros
 ```
 `tools/guide/dock_icon.png` is the LightningStep icon in Christy's Dock (8 Dec 2026). A mark can name its number's side
 (`[3, '#lsca-who', 'top']`) when the picture is crowded.
+
+## What the practice copy can't prove (8 Dec 2026)
+The live end-to-end tests (Christy's Chrome, Connie's login) were on IOP: Demo W. (client 817) is only on the IOP census
+(admission 1053), so nothing can be marked in a PHP group for him. PHP is covered here, read only on the real 12/04 PHP
+group, and by the real note form (PHP and IOP group-note forms have the same fields; `service_id` is a hidden field,
+PHP 0, IOP 20). A live PHP run needs a demo PHP admission, or a watched first real PHP run with read-backs.
