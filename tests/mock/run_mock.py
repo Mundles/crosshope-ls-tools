@@ -96,6 +96,11 @@ def handle(route, req):
     J = lambda o: route.fulfill(status=200, content_type='application/json', body=json.dumps(o))
     H = lambda h: route.fulfill(status=200, content_type='text/html', body=h)
     if path in ('/home', '/'): return H(page_html('Home'))
+    if path == '/home/getunsigned': return J({'view': '<script>const userId = "218";</script>'})
+    if path == '/dsschecks/getunsigned/218':
+        rows = [{'modelname': 'groupnote', 'title': 'Group Note', 'doc_id': nid, 'agedays': n.get('age', 0)} for nid, n in S['notes'].items() if not n['signed'] and not n.get('eie')]
+        rows.append({'modelname': 'formdata', 'title': 'Biopsychosocial Assessment AR', 'doc_id': 1, 'agedays': 1})
+        return J({'data': rows})
     if path == '/attendance/enrolleddatatable':
         return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': PNAME, 'program': "<select><option value='%s' selected>%s</option></select>" % (PSVC, PROG)}
                            for p in P if S['marks'][p['cid']] != 1]})

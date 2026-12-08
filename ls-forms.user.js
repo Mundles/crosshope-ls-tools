@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.4
+// @version      2.5.5
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -114,7 +114,10 @@
   }
   bar.appendChild(mk('lsroi-btn', 'ROI', '#4338ca', function () { openRoi(); }));
   bar.appendChild(mk('lsga-btn', 'Group attendance', '#15803d', function () { GA.open(); }));
-  bar.appendChild(mk('lsrv-btn', 'Review & sign', '#be185d', function () { RV.open(); }));
+  var rvBtn = mk('lsrv-btn', 'Review & sign', '#be185d', function () { RV.open(); });
+  bar.appendChild(rvBtn);
+  setTimeout(function () { try { RV.badge(rvBtn); } catch (e) {} }, 1700);
+  setInterval(function () { try { RV.badge(rvBtn, true); } catch (e) {} }, 300000);
   var tpBtn = mk('lstp-btn', 'Treatment plans', '#0e7490', function () { TP.open(); });
   bar.appendChild(tpBtn);
   setTimeout(function () { try { TP.badge(tpBtn); } catch (e) {} }, 1500);
@@ -2690,7 +2693,7 @@ var RV = (function () {
       '<button type="button" id="lsrv-find" style="padding:6px 14px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Find notes</button></div>' +
       '<div id="lsrv-body"></div>';
     document.body.appendChild(b);
-    $id('lsrv-x').onclick = function () { if (st.busy) { alert('Still signing. Please wait until it finishes.'); return; } b.remove(); };
+    $id('lsrv-x').onclick = function () { if (st.busy) { alert('Still signing. Please wait until it finishes.'); return; } b.remove(); badge(document.getElementById('lsrv-btn'), true); };
     $id('lsrv-again').onclick = $id('lsrv-find').onclick = function () { if (!st.busy) run(); };
     var stale = function () { if (st.busy) return; st.gen++; st.notes = []; st.view = 'list'; status('Click Find notes.'); };
     $id('lsrv-date').onchange = function () { var v = this.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { this.value = st.date; return; } st.date = v; stale(); };
@@ -2799,7 +2802,38 @@ var RV = (function () {
     $id('lsrv-redo').onclick = function () { if (!st.busy) run(); };
   }
 
-  return { open: open, _t: { readNoteHtml: readNoteHtml, flags: flags, shortName: shortName } };
+  // ---- Count on the Review & sign button (2.5.5): how many group notes wait for this login's Sign and lock. ----
+  // Same list as LightningStep's own Unsigned Documentation (/dsschecks/getunsigned/<user id>; the home page's
+  // /home/getunsigned view names the user id). One read per page, at most every 2 minutes; it shows, it never blocks.
+  var BADGE_KEY = 'lsrv-badge';
+  async function pending() {
+    try { var c = JSON.parse(sessionStorage.getItem(BADGE_KEY) || 'null'); if (c && Date.now() - c.t < 120000) return c; } catch (e) {}
+    var uid = '';
+    try { uid = localStorage.getItem('lsrv-uid') || ''; } catch (e) {}
+    if (!uid) {
+      var v = await fetch('/home/getunsigned', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } }).then(function (r) { return r.text(); });
+      var m = v.match(/userId\s*=\s*\\?["'](\d+)/); if (!m) throw new Error('no user id');
+      uid = m[1]; try { localStorage.setItem('lsrv-uid', uid); } catch (e) {}
+    }
+    var j = await fetch('/dsschecks/getunsigned/' + uid, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } }).then(function (r) { return r.json(); });
+    var rows = (j && j.data) || [];
+    var g = rows.filter(function (r) { return r.modelname === 'groupnote' || /group note/i.test(r.title || ''); });
+    var out = { t: Date.now(), n: g.length, other: rows.length - g.length, oldest: g.reduce(function (a, r) { return Math.max(a, Number(r.agedays) || 0); }, 0) };
+    try { sessionStorage.setItem(BADGE_KEY, JSON.stringify(out)); } catch (e) {}
+    return out;
+  }
+  async function badge(btn, fresh) {
+    if (!btn) return;
+    if (fresh) { try { sessionStorage.removeItem(BADGE_KEY); } catch (e) {} }
+    var p; try { p = await pending(); } catch (e) { return; }
+    if (!p.n) { btn.innerHTML = 'Review &amp; sign'; btn.style.background = '#be185d'; btn.title = 'No group notes are waiting for your signature.'; return; }
+    var old = p.oldest >= 1;
+    btn.innerHTML = 'Review &amp; sign <span id="lsrv-count" style="display:inline-block;min-width:22px;margin-left:6px;padding:1px 8px;border-radius:999px;background:#fff;color:' + (old ? '#b91c1c' : '#be185d') + ';font-weight:800;font-size:13px;line-height:18px;text-align:center">' + p.n + (old ? ' &middot; ' + p.oldest + (p.oldest === 1 ? ' day' : ' days') : '') + '</span>';
+    btn.style.background = old ? '#b91c1c' : '#be185d';
+    btn.title = p.n + ' group note' + (p.n === 1 ? ' is' : 's are') + ' waiting for your Sign and lock' + (old ? ', the oldest from ' + p.oldest + (p.oldest === 1 ? ' day' : ' days') + ' ago' : ' (all from today)') +
+      '. Billing waits for your signature. Notes the C.A. hasn\'t written yet count too.' + (p.other ? ' You also have ' + p.other + ' other unsigned document' + (p.other === 1 ? '' : 's') + ' in Unsigned Documentation.' : '');
+  }
+  return { open: open, badge: badge, _t: { readNoteHtml: readNoteHtml, flags: flags, shortName: shortName } };
 })();
 
 // ---------------------------------------------------------------------------------------------------------------
