@@ -127,10 +127,12 @@
   bar.appendChild(btn);
   document.body.appendChild(bar);
   // for C.A. sits on its own above the row, a little larger, so the clinical assistant finds it at once.
+  if (!document.getElementById('lsca-btn')) {
   var caBtn = mk('lsca-btn', 'for C.A.', '#9333ea', function () { CA.open(); });
   caBtn.title = 'Run the day\'s group: attendance, one group note for everyone, then individual notes. Saves, never signs.';
   caBtn.style.cssText += ';position:fixed;right:18px;bottom:76px;z-index:2147483646;font-size:18px;padding:14px 26px;border-radius:28px';
   document.body.appendChild(caBtn);
+  }
 
   // ROI picker: type a patient's name, pick them, click Create ROI. That makes
   // LightningStep's own unsigned Release of Information for the patient (the
@@ -2160,7 +2162,7 @@ var CA = (function () {
     var s = st.sessions[st.program] || [], today = st.date === A.todayCT();
     var h = '<div style="margin-top:8px">Showing <b>' + st.program + ', ' + esc(A.usDate(st.date)) + '</b>' + (s.length === 1 ? ': ' + esc(s[0].groupName) + ', ' + esc(A.t12(s[0].start)) + ' to ' + esc(A.t12(s[0].stop)) + '. Provider (signs the notes): <b>' + esc(s[0].provider || 'none') + '</b>. <a href="/groupsession/' + s[0].id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the group</a>' : '') + '</div>';
     if (st.msg) h += '<div id="lsca-msg" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + st.msg + '</div>';
-    if (!s.length) h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + st.program + ' group is set up for ' + esc(A.usDate(st.date)) + '.' + (today ? ' <button type="button" id="lsca-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + st.program + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">You become the group\'s provider. If the clinician must sign the notes, ask her to make the group instead.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
+    if (!s.length) h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + st.program + ' group is set up for ' + esc(A.usDate(st.date)) + '.' + (today ? ' <button type="button" id="lsca-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + st.program + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">The person signed in becomes the group\'s provider. Use Connie\'s login, so she can sign the notes.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
     else if (s.length > 1) h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>There are ' + s.length + ' ' + st.program + ' groups for ' + esc(A.usDate(st.date)) + '. Everything is locked.</b> Working here would make a second note for the same patients. Tell Mendy which group stays.</div>';
     return h;
   }
@@ -2295,8 +2297,8 @@ var CA = (function () {
     var h = '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#faf5ff;border:1px solid #d8b4fe">' +
       '<b>Written once, goes into every patient\'s note</b>' +
       '<div style="margin-top:8px">Topic or focus<br><input id="lsca-topic" maxlength="250" value="' + esc(topic) + '" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px"></div>' +
-      '<div style="margin-top:8px">Overall summary of session<br><textarea id="lsca-summary" rows="3" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc(summary) + '</textarea></div>' +
-      '<div style="margin-top:8px">Group note: what the group did today<br><textarea id="lsca-group" rows="7" placeholder="For example: The group began with a morning meditation. The group then..." style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc(dr.group || '') + '</textarea></div>' +
+      '<div style="margin-top:8px">Overall summary of session<br><textarea id="lsca-summary" rows="3" style="font:inherit;width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc(summary) + '</textarea></div>' +
+      '<div style="margin-top:8px">Group note: what the group did today<br><textarea id="lsca-group" rows="7" style="font:inherit;width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px" placeholder="For example: The group began with a morning meditation. The group then...">' + esc(dr.group || '') + '</textarea></div>' +
       '<label style="display:block;margin-top:8px;font-weight:600"><input type="checkbox" id="lsca-dayok"' + (dr.dayok === st.date ? ' checked' : '') + '> This is what happened in group on ' + esc(A.usDate(st.date)) + ' (' + st.program + ')</label></div>';
     var rows = present();
     h += '<div style="margin-top:12px"><b>Each patient who was here</b> <span style="color:#555;font-size:13px">(their own line goes after "' + esc(LINE.trim()) + '")</span></div>';
@@ -2310,7 +2312,7 @@ var CA = (function () {
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>' + esc(r.short) + '</b> Participation <select data-part="' + r.clientId + '" style="font-size:15px">' + PARTS.map(function (p) { return '<option' + (n.part === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') + '</select>' +
         ' <a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-size:13px">Open note</a>' +
         (has ? ' <label style="font-size:13px;color:#b45309"><input type="checkbox" data-replace="' + r.clientId + '"' + (n.replace ? ' checked' : '') + '> This note has text already. Replace it.</label>' : '') + '</div>' +
-        '<textarea data-line="' + r.clientId + '" rows="2" placeholder="How ' + esc(r.short) + ' took part and responded" style="width:100%;box-sizing:border-box;margin-top:6px;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc((dr.lines || {})[r.clientId] || '') + '</textarea>' +
+        '<textarea data-line="' + r.clientId + '" rows="2" placeholder="How ' + esc(r.short) + ' took part and responded" style="font:inherit;width:100%;box-sizing:border-box;margin-top:6px;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc((dr.lines || {})[r.clientId] || '') + '</textarea>' +
         (info.objs.length ? '<div style="margin-top:6px;font-size:14px"><b>Treatment plan objectives addressed</b>' + (info.addressed ? ' <span style="color:#555">(' + info.addressed + ' already on the note)</span>' : '') + info.objs.map(function (o) { return '<label style="display:block;margin-top:3px"><input type="checkbox" data-obj="' + r.clientId + ':' + o.id + '"' + (n.objs && n.objs[o.id] ? ' checked' : '') + '> ' + esc(o.text.slice(0, 220)) + '</label>'; }).join('') + '</div>' : '<div style="margin-top:6px;font-size:13px;color:#b45309">No treatment plan objectives to pick' + (info.addressed ? ' (' + info.addressed + ' already on the note)' : '. Tell the clinician if the treatment plan is missing.') + '</div>') +
         '</div>';
     }).join('');
@@ -2449,6 +2451,7 @@ var CA = (function () {
   // Runs on every page: on an Individual Note the C.A. just started, sets the group's date and shows a banner.
   function pageHook() {
     var m = location.pathname.match(/^\/prognote\/(\d+)\/edit/); if (!m) return;
+    if (document.getElementById('lsca-bar')) return;
     var o; try { o = JSON.parse(localStorage.getItem('lsca-open') || 'null'); } catch (e) {}
     if (!o || Date.now() - o.at > 120000) return;
     var cidEl = document.querySelector('input[name="client_id"]');
@@ -2554,7 +2557,7 @@ var RV = (function () {
     var f = flags(n);
     if (f.indexOf('EMPTY') > -1) return 'The note has no group text. Open it in LightningStep and write it first.';
     if (f.indexOf('NO PARTICIPATION') > -1) return 'Participation isn\'t picked. Open the note in LightningStep and pick it first.';
-    if (f.indexOf('NO LINE') > -1 && !st.override) return 'There\'s no individual line for this patient. Add it, or tick "Sign anyway" below.';
+    if (f.indexOf('NO LINE') > -1 && !st.override) return 'There\'s no individual line for this patient. Add it, or tick "Sign anyway" above.';
     return '';
   }
 
@@ -2795,6 +2798,9 @@ var DG = (function () {
   }
 
   function hook() {
+    // Connie's LS Forms and the C.A. Tools script share this guard: hook it once per page.
+    if (document.documentElement.getAttribute('data-lsdg')) return;
+    document.documentElement.setAttribute('data-lsdg', '1');
     document.addEventListener('click', function (e) {
       if (e.button !== 0 && e.type === 'click') return;
       var a = e.target && e.target.closest ? e.target.closest('a[href*="/groupsession/create/"]') : null;
@@ -2813,6 +2819,7 @@ var DG = (function () {
   // On /groupsession/<id>/edit: banner when another live group with the same name exists that day.
   async function sessionPage() {
     var m = location.pathname.match(/^\/groupsession\/(\d+)\/edit/); if (!m) return;
+    if (document.getElementById('lsdg-bar')) return;
     var id = Number(m[1]);
     var dateEl = document.querySelector('input[name="datedoc"]');
     var date = dateEl && /^\d{4}-\d{2}-\d{2}$/.test(dateEl.value) ? dateEl.value : '';
