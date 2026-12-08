@@ -2119,7 +2119,8 @@ var CA = (function () {
     var r = await A.load(d, p);
     if (gen !== st.gen || d !== st.date || p !== st.program) return false;
     st.rows = r.rows; st.sessions = r.sessions;
-    st.rows.forEach(function (x) { if (st.want[x.clientId] === undefined || x.mark) st.want[x.clientId] = x.mark || 1; });
+    // Nobody is pre-picked: Everyone here (or a pick per person) is an explicit choice.
+    st.rows.forEach(function (x) { if (st.want[x.clientId] === undefined || x.mark) st.want[x.clientId] = x.mark || 0; });
     return true;
   }
 
@@ -2134,7 +2135,7 @@ var CA = (function () {
     document.body.appendChild(b);
     $id('lsca-x').onclick = function () { if (st.busy) { alert('Still working. Please wait until it finishes.'); return; } b.remove(); };
     $id('lsca-again').onclick = function () { if (!st.busy) refresh(''); };
-    $id('lsca-date').onchange = function () { var v = this.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { this.value = st.date; return; } st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
+    $id('lsca-date').onchange = function () { var v = this.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { this.value = st.date; return; } st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
     [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = function () { if (st.busy) return; st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
   }
   function stepsBar() {
@@ -2145,7 +2146,7 @@ var CA = (function () {
     [].forEach.call(document.querySelectorAll('#lsca [data-prog]'), function (b) { var on = b.getAttribute('data-prog') === st.program; b.style.background = on ? COLOR : '#fff'; b.style.color = on ? '#fff' : COLOR; });
   }
   function go(n) {
-    if (n > 1 && !present().length && !absent().length) { st.msg = '<span style="color:#b91c1c">Save attendance first (step 1).</span>'; n = 1; }
+    if (n > 1 && session() && !present().length && !absent().length) { st.msg = '<span style="color:#b91c1c">Save attendance first (step 1).</span>'; n = 1; }
     st.step = n; st.msg = st.msg || ''; draw();
     if (n === 2) loadNotes();
   }
@@ -2202,7 +2203,8 @@ var CA = (function () {
       }).join('') + '</tr>';
     }).join('') + '</table>';
     var ch = changes();
-    h += '<div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="color:#555">' + ch.length + ' to save</span><span>' +
+    var notPicked = people().filter(function (r) { return !r.mark && !st.want[r.clientId]; }).length;
+    h += '<div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="color:#555">' + ch.length + ' to save' + (notPicked ? ' <b style="color:#b45309">(' + notPicked + ' not picked yet)</b>' : '') + '</span><span>' +
       (ch.length ? '<button type="button" id="lsca-saveatt" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save attendance</button>' : '<button type="button" id="lsca-next1" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Next: group note →</button>') + '</span></div>' +
       '<div style="margin-top:8px;font-size:13px;color:#555">Here makes the patient\'s group note and counts the day for billing. Absent takes the day off the census and out of billing.</div>';
     return h;
@@ -2210,7 +2212,8 @@ var CA = (function () {
   function changes() { return people().filter(function (r) { var w = st.want[r.clientId]; return w && w !== r.mark; }); }
   function wireAtt() {
     $id('lsca-all').onclick = function () { people().forEach(function (r) { if (!r.mark) st.want[r.clientId] = 1; }); st.who = false; draw(); };
-    $id('lsca-who').onclick = function () { st.who = !st.who; draw(); };
+    // Who wasn't there? starts from everyone here, then each tap marks one person absent.
+    $id('lsca-who').onclick = function () { if (!st.who) people().forEach(function (r) { if (!r.mark && !st.want[r.clientId]) st.want[r.clientId] = 1; }); st.who = !st.who; draw(); };
     var at = $id('lsca-abstype'); if (at) at.onchange = function () { st.absType = Number(at.value); people().forEach(function (r) { if (st.want[r.clientId] === 2 || st.want[r.clientId] === 3) if (!r.mark) st.want[r.clientId] = st.absType; }); draw(); };
     [].forEach.call(document.querySelectorAll('#lsca [data-chip]'), function (b) { b.onclick = function () { var c = Number(b.getAttribute('data-chip')); st.want[c] = st.want[c] === 1 ? st.absType : 1; draw(); }; });
     [].forEach.call(document.querySelectorAll('#lsca button[data-t]'), function (b) { b.onclick = function () { st.want[Number(b.getAttribute('data-cid'))] = Number(b.getAttribute('data-t')); draw(); }; });
@@ -2218,13 +2221,14 @@ var CA = (function () {
     var nx = $id('lsca-next1'); if (nx) nx.onclick = function () { go(2); };
   }
   // One mark with the same checks as Group attendance. Returns '' when it took, or the problem.
-  async function markOne(r, t) {
-    var s = session(); if (!s) return 'no single group that day';
+  // s and day are pinned by the caller, so a date or program change can't send a mark to another group.
+  async function markOne(r, t, s, day) {
+    if (!s) return 'no single group that day';
     if (t !== 1 && r.charged) return r.short + '\'s day is already billed. Tell Malky and Mendy before changing it.';
-    if (st.date < A.todayCT()) {
+    if (day < A.todayCT()) {
       var adm = await A.send('POST', '/admission/getadmissionsdatatable', { inquiry_id: r.inquiryId, client_id: r.clientId, profile: 'client', draw: 1 });
       if (!adm.ok || !adm.json || !Array.isArray(adm.json.data)) return 'Couldn\'t read ' + r.short + '\'s admissions, so this past day wasn\'t marked. Ask Mendy.';
-      var later = A.admissionStartedAfter(adm.json.data, st.date);
+      var later = A.admissionStartedAfter(adm.json.data, day);
       if (later) return r.short + ' has a newer admission (from ' + A.usDate(later) + '), so this past day wasn\'t marked. Ask Mendy.';
     }
     if (!r.enrolled) {
@@ -2243,7 +2247,8 @@ var CA = (function () {
     if (!confirm('Save attendance for ' + st.program + ', ' + A.usDate(st.date) + '?\n\nHere: ' + (here.map(function (r) { return r.short; }).join(', ') || 'nobody') + '\nNot there: ' + (away.map(function (r) { return r.short + ' (' + LBL[st.want[r.clientId]] + ')'; }).join(', ') || 'nobody') + (redo.length ? '\n\nChanged from before: ' + redo.map(function (r) { return r.short; }).join(', ') + '. Their notes are kept.' : ''))) return;
     st.busy = true; var bad = [];
     try {
-      for (var i = 0; i < list.length; i++) { st.msg = 'Saving ' + (i + 1) + ' of ' + list.length + '...'; draw(); var e = await markOne(list[i], st.want[list[i].clientId]); if (e) bad.push(e); }
+      var pin = session(), day = st.date;
+      for (var i = 0; i < list.length; i++) { st.msg = 'Saving ' + (i + 1) + ' of ' + list.length + '...'; draw(); var e = await markOne(list[i], st.want[list[i].clientId], pin, day); if (e) bad.push(e); }
       await sleep(800); await reload();
       var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== st.want[r.clientId]; });
       st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
@@ -2426,7 +2431,7 @@ var CA = (function () {
     h += '<table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:15px">' + rows.map(function (r) {
       var started = ''; try { started = localStorage.getItem(startedKey(r.clientId)) || ''; } catch (e) {}
       return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + esc(r.short) + '</td><td style="padding:6px 4px">' +
-        (started ? '<a href="/prognote/' + esc(started) + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-weight:600">Open the note I started</a>' : '<button type="button" data-ind="' + r.clientId + '" style="padding:5px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Start individual note</button>') + '</td></tr>';
+        (started && started !== 'opened' ? '<a href="/prognote/' + esc(started) + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-weight:600">Open the note I started</a>' : started === 'opened' ? '<span style="color:#b45309">Opened in a new tab. Look for that tab.</span> <button type="button" data-ind="' + r.clientId + '" style="padding:3px 8px;border-radius:6px;border:1px solid #999;background:#fff;cursor:pointer">Start another</button>' : '<button type="button" data-ind="' + r.clientId + '" style="padding:5px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Start individual note</button>') + '</td></tr>';
     }).join('') + '</table>' +
       '<div style="margin-top:10px;font-size:13px;color:#555">On the note: pick the Service (the code must match the time), write the note, and click SAVE. Don\'t tick Sign and Lock. The clinician signs.</div>';
     return h;
@@ -2436,7 +2441,9 @@ var CA = (function () {
   }
   async function startInd(cid, b) {
     var r = byClient(cid); if (!r || st.busy) return;
+    try { if (localStorage.getItem(startedKey(cid)) && !confirm('An individual note was already started for ' + r.short + ' on this day. Start another one?')) return; } catch (e0) {}
     b.disabled = true; b.textContent = 'Opening...';
+    try { localStorage.setItem(startedKey(cid), 'opened'); } catch (e1) {}
     var w = window.open('about:blank', '_blank'); // opened now, so the browser doesn't block it
     try {
       var h = await (await fetch('/client/index/' + cid, { credentials: 'same-origin' })).text();
@@ -2607,7 +2614,7 @@ var RV = (function () {
   // ---------- panel ----------
   function open() {
     var old = $id('lsrv'); if (old) { if (!st.busy) old.remove(); return; }
-    st.date = A.todayCT(); st.mode = 'day'; st.msg = '';
+    st.date = A.todayCT(); st.mode = 'day'; st.prog = 'Both'; st.msg = '';
     var b = document.createElement('div'); b.id = 'lsrv';
     b.style.cssText = 'position:fixed;top:30px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:90vh;overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
     b.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">Review and sign notes</b><span><button type="button" id="lsrv-again" style="border:1px solid #ccc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;margin-right:6px">Check again</button><button type="button" id="lsrv-x" style="font-size:22px;border:0;background:none;cursor:pointer" title="Close">&times;</button></span></div>' +
@@ -2620,9 +2627,10 @@ var RV = (function () {
     document.body.appendChild(b);
     $id('lsrv-x').onclick = function () { if (st.busy) { alert('Still signing. Please wait until it finishes.'); return; } b.remove(); };
     $id('lsrv-again').onclick = $id('lsrv-find').onclick = function () { if (!st.busy) run(); };
-    $id('lsrv-date').onchange = function () { var v = this.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { this.value = st.date; return; } st.date = v; };
-    $id('lsrv-prog').onchange = function () { st.prog = this.value; };
-    [].forEach.call(b.querySelectorAll('input[name=lsrv-mode]'), function (r) { r.onchange = function () { st.mode = r.value; }; });
+    var stale = function () { if (st.busy) return; st.gen++; st.notes = []; st.view = 'list'; status('Click Find notes.'); };
+    $id('lsrv-date').onchange = function () { var v = this.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { this.value = st.date; return; } st.date = v; stale(); };
+    $id('lsrv-prog').onchange = function () { st.prog = this.value; stale(); };
+    [].forEach.call(b.querySelectorAll('input[name=lsrv-mode]'), function (r) { r.onchange = function () { st.mode = r.value; stale(); }; });
     run();
   }
   async function run() {
