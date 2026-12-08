@@ -2,7 +2,7 @@
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
 // @version      2.5.0
-// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
+// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @match        https://restaurabh.sharepoint.com/sites/RestauraBH/*
@@ -92,7 +92,7 @@
 
   // Never print the button or the box.
   var st = document.createElement('style');
-  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd,#lsroi,#lsga,#lsca,#lsca-bar{display:none!important}}';
+  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd,#lsroi,#lsga,#lsca,#lsca-bar,#lsca-btn,#lsrv{display:none!important}}';
   document.head.appendChild(st);
 
   var btn = document.createElement('button');
@@ -114,7 +114,7 @@
   }
   bar.appendChild(mk('lsroi-btn', 'ROI', '#4338ca', function () { openRoi(); }));
   bar.appendChild(mk('lsga-btn', 'Group attendance', '#15803d', function () { GA.open(); }));
-  bar.appendChild(mk('lsca-btn', 'for C.A.', '#9333ea', function () { CA.open(); }));
+  bar.appendChild(mk('lsrv-btn', 'Review & sign', '#be185d', function () { RV.open(); }));
   var tpBtn = mk('lstp-btn', 'Treatment plans', '#0e7490', function () { TP.open(); });
   bar.appendChild(tpBtn);
   setTimeout(function () { try { TP.badge(tpBtn); } catch (e) {} }, 1500);
@@ -126,6 +126,11 @@
   btn.style.boxShadow = '0 4px 14px rgba(0,0,0,.25)';
   bar.appendChild(btn);
   document.body.appendChild(bar);
+  // for C.A. sits on its own above the row, a little larger, so the clinical assistant finds it at once.
+  var caBtn = mk('lsca-btn', 'for C.A.', '#9333ea', function () { CA.open(); });
+  caBtn.title = 'Run the day\'s group: attendance, one group note for everyone, then individual notes. Saves, never signs.';
+  caBtn.style.cssText += ';position:fixed;right:18px;bottom:76px;z-index:2147483646;font-size:18px;padding:14px 26px;border-radius:28px';
+  document.body.appendChild(caBtn);
 
   // ROI picker: type a patient's name, pick them, click Create ROI. That makes
   // LightningStep's own unsigned Release of Information for the patient (the
@@ -2146,6 +2151,8 @@ var CA = (function () {
     if (msg !== undefined) st.msg = msg;
     var body = $id('lsca-body'); if (!body) return;
     body.innerHTML = '<div style="color:#555;margin-top:10px">Reading LightningStep...</div>';
+    // Check again reads every note fresh (choices like participation and objectives are kept).
+    Object.keys(st.notes).forEach(function (k) { delete st.notes[k].info; }); st.sess = null;
     try { if (await reload()) { draw(); if (st.step === 2) loadNotes(); } }
     catch (e) { body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message) + ' Make sure you are signed in, then click Check again.</div>'; }
   }
@@ -2263,7 +2270,9 @@ var CA = (function () {
     var g = function (n) { var el = f && f.querySelector('[name="' + n + '"]'); return el ? el.value || '' : ''; };
     var objs = [].map.call(d.querySelectorAll('#tblobjectives tr[id^="rowtxo"]'), function (tr) { var b = tr.querySelector('.btnaddobj'); var s = tr.querySelector('strong'); return b ? { id: Number(b.value), text: strip(s ? s.textContent : tr.textContent) } : null; }).filter(Boolean);
     var addressed = d.querySelectorAll('.btnremoveobj').length;
-    var eie = /has been (marked|entered) (as|in) error/i.test(h);
+    // The "has been marked as error" line is always in the page (hidden); the Entered in Error box (#iseie) is only
+    // there while the note is live, so its absence is the reliable sign (seen 8 Dec 2026 on note 6285).
+    var eie = !d.getElementById('iseie');
     return { id: id, doc: d, form: f, data: g('data'), part: g('participation'), topic: g('topic'), signed: !d.getElementById('dss'), eie: eie, objs: objs, addressed: addressed, ok: !!f };
   }
   async function loadNotes() {
@@ -2361,7 +2370,7 @@ var CA = (function () {
     var p = plan(dr);
     if (!p.length) { st.msg = 'Nothing to save: every note is signed or already done.'; draw(); return; }
     var blank = p.filter(function (x) { return x.r.mark === 1 && x.data !== null && !String((dr.lines || {})[x.r.clientId] || '').trim(); });
-    if (!confirm('Save ' + p.length + ' notes for ' + st.program + ', ' + A.usDate(st.date) + '? They are saved, not signed.' + (blank.length ? '\n\nNo individual line yet for: ' + blank.map(function (x) { return x.r.short; }).join(', ') + '. Save anyway?' : ''))) return;
+    if (!confirm('Save ' + p.length + (p.length === 1 ? ' note' : ' notes') + ' for ' + st.program + ', ' + A.usDate(st.date) + '? They are saved, not signed.' + (blank.length ? '\n\nNo individual line yet for: ' + blank.map(function (x) { return x.r.short; }).join(', ') + '. Save anyway?' : ''))) return;
     st.busy = true; var bad = [];
     try {
       // The overall summary and topic live on the group itself and LightningStep copies them into each note.
@@ -2400,7 +2409,7 @@ var CA = (function () {
         } catch (e) { bad.push(x.r.short + ': ' + (e.message || e)); }
       }
       st.sess = null; await loadNotes();
-      st.msg = bad.length ? '<span style="color:#b91c1c">' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">All ' + p.length + ' notes saved (not signed).</b> Next: individual notes.';
+      st.msg = bad.length ? '<span style="color:#b91c1c">' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">' + (p.length === 1 ? 'The note is' : 'All ' + p.length + ' notes are') + ' saved (not signed).</b> Next: individual notes.';
       if (!bad.length) st.step = 3;
       draw();
     } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); }
@@ -2461,6 +2470,260 @@ var CA = (function () {
     shell(); refresh('');
   }
   return { open: open, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
+})();
+
+
+// ---------- Review and sign notes (2.5.0, 8 Dec 2026) ----------
+// For the clinician (Connie). Finds every UNSIGNED PHP or IOP group note for one day, or for the last 30 days,
+// lists them with simple checks, then shows them one at a time to read. She signs each one herself with
+// "Sign and lock" after reading it. There is no "sign all" button, and nothing in a note is changed by the sign.
+// No AI is involved: it only reads LightningStep pages and sends LightningStep's own note Save.
+// Routes (screen routes, recorded 7 Dec 2026 on Mendy's Playwright login; see attendance-capture-results-2026-12-07.md):
+//   POST /groupsession/listsupervisor {datestart, dateend, provider_id 0, location_id 21, subprogram_id 0}: the groups
+//   GET  /groupsession/<id>/edit: the group's list (var at = "<mark>"; var cid = "<client>"; note_id<client> hidden input)
+//   GET  /groupnote/<id>/edit: form #frmgroup. Signed = the page has no #dss box (the audit log still says Completed
+//        after an unlock, so it isn't used). "Must be provider to sign and lock" = this login can't sign it (#dss is
+//        still on the page for non-providers). Entered in Error = no #iseie box (the error text is always hidden in the page).
+//   Sign = POST #frmgroup (_method PUT) with dss=1, nothing else changed. 302 to the "origin" page is normal.
+var RV = (function () {
+  var A = GA.api, esc = A.esc, strip = A.attStrip;
+  var $id = function (id) { return document.getElementById(id); };
+  var COLOR = '#be185d', LOC = 21, DAYS_BACK = 30;
+  var LINE_RE = /Individual participation and response\s*:?/i;
+  var MARK = { 0: 'Not marked', 1: 'Present', 2: 'Absent excused', 3: 'Absent unexcused' };
+  var st = { busy: false, gen: 0, mode: 'day', date: '', prog: 'Both', notes: [], i: 0, view: 'list', done: { signed: [], skipped: [], failed: [] }, msg: '', override: false };
+
+  function addDays(iso, n) { var d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function shortName(name) {
+    var s = strip(name), first, last;
+    if (s.indexOf(',') > -1) { last = s.split(',')[0].trim(); first = s.split(',').slice(1).join(' ').trim(); }
+    else { var w = s.split(/\s+/); first = w[0] || ''; last = w.length > 1 ? w[w.length - 1] : ''; }
+    first = first.split(/\s+/)[0] || '';
+    return (first + ' ' + (last ? last.charAt(0).toUpperCase() + '.' : '')).trim();
+  }
+  function progOf(name) { var m = String(name || '').trim().match(/^(PHP|IOP)\b/i); return m ? m[1].toUpperCase() : ''; }
+  async function getHtml(url) {
+    var r = await fetch(url, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    if (!r.ok) throw new Error('LightningStep didn\'t open ' + url + ' (' + r.status + ').');
+    return r.text();
+  }
+  // The group's list: one row per client with the mark and the note id (same reading as Group attendance).
+  function roster(html) {
+    if (GA._t && GA._t.parseSessionRoster) return GA._t.parseSessionRoster(html);
+    var out = [], seen = {}, re = /var at = "(\d+)";\s*var cid = "(\d+)";/g, m;
+    while ((m = re.exec(html))) {
+      var cid = m[2]; if (seen[cid]) continue; seen[cid] = 1;
+      var note = (html.match(new RegExp('id="note_id' + cid + '"[^>]*value="(\\d+)"')) || [])[1] || '0';
+      var nm = (html.match(new RegExp('<a href="/client/index/' + cid + '\\?section=notes">([^<]*)</a>')) || [])[1] || '';
+      out.push({ clientId: Number(cid), name: strip(nm), mark: Number(m[1]), noteId: Number(note) || 0 });
+    }
+    return out;
+  }
+  // One note page, read into what the review needs.
+  function readNoteHtml(id, h) {
+    var d = new DOMParser().parseFromString(h, 'text/html');
+    var f = d.getElementById('frmgroup');
+    var g = function (n) { var el = f && f.querySelector('[name="' + n + '"]'); return el ? String(el.value || '') : ''; };
+    var data = g('data');
+    var parts = data.split(LINE_RE);
+    var above = strip(parts[0] || ''), after = parts.length > 1 ? strip(parts.slice(1).join(' ')) : null;
+    return {
+      id: id, ok: !!f, data: data, part: g('participation'), topic: g('topic'), ognote: g('ognote'),
+      datedoc: g('datedoc'), start: g('timestart'), stop: g('timestop'), duration: g('duration'),
+      signed: !d.getElementById('dss'),
+      // The "marked as error" text is always in the page (hidden), so it can't be used (seen 8 Dec on note 6285).
+      // The Entered in Error box (#iseie) is only there while the note is live.
+      eie: !d.getElementById('iseie') && !!d.getElementById('dss'),
+      // For someone who isn't the group's provider, LightningStep renders the Sign and Lock box disabled with
+      // "Must be provider to sign and lock" next to it (seen 8 Dec on note 6285). The disabled box is the check.
+      cantSign: !!(d.getElementById('dss') && d.getElementById('dss').hasAttribute('disabled')),
+      objectives: d.querySelectorAll('.btnremoveobj').length,
+      empty: !above, hasLine: parts.length > 1, lineBlank: parts.length > 1 && !after
+    };
+  }
+  function flags(n) {
+    var out = [];
+    if (n.empty) out.push('EMPTY');
+    if (n.mark === 1 && (!n.hasLine || n.lineBlank)) out.push('NO LINE');
+    if (!n.part) out.push('NO PARTICIPATION');
+    return out;
+  }
+  // Why Sign is blocked for this note, or '' when it can be signed.
+  function blockReason(n) {
+    if (n.cantSign) return 'Only the group\'s provider can sign this note. You aren\'t the provider on this group.';
+    var f = flags(n);
+    if (f.indexOf('EMPTY') > -1) return 'The note has no group text. Open it in LightningStep and write it first.';
+    if (f.indexOf('NO PARTICIPATION') > -1) return 'Participation isn\'t picked. Open the note in LightningStep and pick it first.';
+    if (f.indexOf('NO LINE') > -1 && !st.override) return 'There\'s no individual line for this patient. Add it, or tick "Sign anyway" below.';
+    return '';
+  }
+
+  // ---------- find the notes ----------
+  async function find() {
+    var gen = ++st.gen;
+    var today = A.todayCT();
+    var from = st.mode === 'day' ? st.date : addDays(today, -DAYS_BACK), to = st.mode === 'day' ? st.date : today;
+    st.notes = []; st.i = 0; st.view = 'list'; st.done = { signed: [], skipped: [], failed: [] }; st.override = false;
+    status('Reading the groups...');
+    var ans = await A.readJson('/groupsession/listsupervisor', { datestart: from, dateend: to, provider_id: 0, location_id: LOC, subprogram_id: 0 });
+    if (gen !== st.gen) return;
+    var list = (ans && ans.groupsessions) || [];
+    if (!Array.isArray(list)) list = Object.keys(list).map(function (k) { return list[k]; });
+    var groups = list.filter(function (s) {
+      if (Number(s.location_id) !== LOC) return false;
+      var p = progOf(s.groupname); if (!p) return false;
+      return st.mode !== 'day' || st.prog === 'Both' || st.prog === p;
+    }).map(function (s) { return { id: Number(s.id), date: String(s.datedoc || '').slice(0, 10), prog: progOf(s.groupname), name: strip(s.groupname), provider: strip(s.providername) }; });
+    groups.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.prog < b.prog ? -1 : a.prog > b.prog ? 1 : a.id - b.id; });
+    // Each group's list, then each note. Three at a time.
+    var jobs = [];
+    for (var i = 0; i < groups.length; i++) {
+      status('Reading group ' + (i + 1) + ' of ' + groups.length + '...');
+      var h = await getHtml('/groupsession/' + groups[i].id + '/edit');
+      if (gen !== st.gen) return;
+      roster(h).forEach(function (p) { if (p.noteId) jobs.push({ g: groups[i], p: p }); });
+    }
+    var out = [], done = 0;
+    async function one(j) {
+      var info = readNoteHtml(j.p.noteId, await getHtml('/groupnote/' + j.p.noteId + '/edit'));
+      done++; status('Reading note ' + done + ' of ' + jobs.length + '...');
+      if (!info.ok || info.signed || info.eie) return;
+      info.clientId = j.p.clientId; info.who = shortName(j.p.name) || ('client ' + j.p.clientId); info.mark = j.p.mark;
+      info.date = j.g.date; info.prog = j.g.prog; info.groupId = j.g.id; info.groupName = j.g.name; info.provider = j.g.provider;
+      out.push(info);
+    }
+    for (var k = 0; k < jobs.length; k += 3) {
+      await Promise.all(jobs.slice(k, k + 3).map(function (j) { return one(j).catch(function () { out.push({ id: j.p.noteId, who: shortName(j.p.name), date: j.g.date, prog: j.g.prog, readError: true, mark: j.p.mark }); }); }));
+      if (gen !== st.gen) return;
+    }
+    out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.prog < b.prog ? -1 : a.prog > b.prog ? 1 : a.who < b.who ? -1 : a.who > b.who ? 1 : 0; });
+    st.notes = out; st.msg = ''; draw();
+  }
+  function status(t) { var b = $id('lsrv-body'); if (b) b.innerHTML = '<div style="color:#555;margin-top:10px">' + esc(t) + '</div>'; }
+
+  // ---------- panel ----------
+  function open() {
+    var old = $id('lsrv'); if (old) { if (!st.busy) old.remove(); return; }
+    st.date = A.todayCT(); st.mode = 'day'; st.msg = '';
+    var b = document.createElement('div'); b.id = 'lsrv';
+    b.style.cssText = 'position:fixed;top:30px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:90vh;overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
+    b.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">Review and sign notes</b><span><button type="button" id="lsrv-again" style="border:1px solid #ccc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;margin-right:6px">Check again</button><button type="button" id="lsrv-x" style="font-size:22px;border:0;background:none;cursor:pointer" title="Close">&times;</button></span></div>' +
+      '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<label><input type="radio" name="lsrv-mode" value="day" checked> One day</label> <input type="date" id="lsrv-date" max="' + st.date + '" value="' + st.date + '" style="font-size:15px;padding:3px 6px">' +
+      '<select id="lsrv-prog" style="font-size:15px"><option>Both</option><option>PHP</option><option>IOP</option></select>' +
+      '<label style="margin-left:10px"><input type="radio" name="lsrv-mode" value="all"> All unsigned (last ' + DAYS_BACK + ' days)</label>' +
+      '<button type="button" id="lsrv-find" style="padding:6px 14px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Find notes</button></div>' +
+      '<div id="lsrv-body"></div>';
+    document.body.appendChild(b);
+    $id('lsrv-x').onclick = function () { if (st.busy) { alert('Still signing. Please wait until it finishes.'); return; } b.remove(); };
+    $id('lsrv-again').onclick = $id('lsrv-find').onclick = function () { if (!st.busy) run(); };
+    $id('lsrv-date').onchange = function () { var v = this.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { this.value = st.date; return; } st.date = v; };
+    $id('lsrv-prog').onchange = function () { st.prog = this.value; };
+    [].forEach.call(b.querySelectorAll('input[name=lsrv-mode]'), function (r) { r.onchange = function () { st.mode = r.value; }; });
+    run();
+  }
+  async function run() {
+    try { await find(); }
+    catch (e) { var b = $id('lsrv-body'); if (b) b.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message || e) + ' Make sure you are signed in, then click Check again.</div>'; }
+  }
+  function draw() { if (st.view === 'review') drawReview(); else if (st.view === 'summary') drawSummary(); else drawList(); }
+  function flagHtml(n) { return flags(n).map(function (f) { return ' <span style="font-size:12px;background:#fee2e2;color:#991b1b;border-radius:4px;padding:0 5px">' + f + '</span>'; }).join(''); }
+  function drawList() {
+    var body = $id('lsrv-body'); if (!body) return;
+    var n = st.notes;
+    var where = st.mode === 'day' ? (st.prog === 'Both' ? 'PHP and IOP' : st.prog) + ', ' + A.usDate(st.date) : 'the last ' + DAYS_BACK + ' days';
+    var h = '<div style="margin-top:10px"><b>' + n.length + ' unsigned note' + (n.length === 1 ? '' : 's') + '</b> for ' + esc(where) + '.</div>';
+    if (st.msg) h += '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + st.msg + '</div>';
+    if (!n.length) { body.innerHTML = h + '<div style="color:#15803d;margin-top:8px">Nothing to sign.</div>'; return; }
+    var cant = n.filter(function (x) { return x.cantSign; }).length;
+    if (cant) h += '<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">' + cant + ' of these are on a group where you aren\'t the provider. Only the provider can sign them.</div>';
+    var lastKey = '';
+    h += '<table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:14px">';
+    n.forEach(function (x) {
+      var key = x.date + ' ' + x.prog;
+      if (key !== lastKey) { h += '<tr><td colspan="4" style="padding:10px 4px 4px;font-weight:700;color:' + COLOR + '">' + esc(A.usDate(x.date)) + ' ' + esc(x.prog) + '</td></tr>'; lastKey = key; }
+      if (x.readError) { h += '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px 4px">' + esc(x.who) + '</td><td colspan="3" style="color:#b91c1c">Couldn\'t read note ' + x.id + '. <a href="/groupnote/' + x.id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open it</a></td></tr>'; return; }
+      h += '<tr style="border-top:1px solid #e5e7eb"><td style="padding:5px 4px;white-space:nowrap">' + esc(x.who) + '</td><td style="padding:5px 4px;white-space:nowrap">' + esc(MARK[x.mark] || '') + '</td><td style="padding:5px 4px;white-space:nowrap">' + esc(x.part || '-') + '</td><td style="padding:5px 4px;color:#444">' + esc(strip(x.data).slice(0, 80)) + flagHtml(x) + '</td></tr>';
+    });
+    h += '</table><div style="margin-top:12px;text-align:right"><button type="button" id="lsrv-start" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Start reviewing</button></div>';
+    body.innerHTML = h;
+    $id('lsrv-start').onclick = function () { st.view = 'review'; st.i = 0; st.override = false; st.done = { signed: [], skipped: [], failed: [] }; nextReadable(); draw(); };
+  }
+  function nextReadable() { while (st.i < st.notes.length && st.notes[st.i].readError) { st.done.failed.push(st.notes[st.i]); st.i++; } if (st.i >= st.notes.length) st.view = 'summary'; }
+  function drawReview() {
+    var body = $id('lsrv-body'); if (!body) return;
+    var n = st.notes[st.i]; if (!n) { st.view = 'summary'; drawSummary(); return; }
+    var why = blockReason(n), f = flags(n);
+    var h = '<div style="margin-top:10px;color:#555">Note ' + (st.i + 1) + ' of ' + st.notes.length + '</div>' +
+      (st.msg ? '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + st.msg + '</div>' : '') +
+      '<div style="margin-top:6px;font-size:17px"><b>' + esc(n.who) + '</b>, ' + esc(A.usDate(n.date)) + ', ' + esc(n.prog) + ' (' + esc(MARK[n.mark] || '') + ')' + flagHtml(n) + '</div>' +
+      '<div style="margin-top:4px;color:#444">' + esc(A.t12(n.start)) + ' to ' + esc(A.t12(n.stop)) + (n.duration ? ', ' + esc(n.duration) + ' minutes' : '') + '. Group provider: ' + esc(n.provider || 'none') + '. Objectives addressed: ' + n.objectives + '.</div>' +
+      '<div style="margin-top:8px"><b>Topic:</b> ' + esc(n.topic || '-') + '</div>' +
+      '<div style="margin-top:4px"><b>Overall summary:</b> ' + esc(n.ognote || '-') + '</div>' +
+      '<div style="margin-top:4px"><b>Participation:</b> ' + esc(n.part || 'not picked') + '</div>' +
+      '<div style="margin-top:8px;padding:10px;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb;white-space:pre-wrap;max-height:40vh;overflow:auto">' + esc(n.data || '(no text)') + '</div>';
+    if (f.indexOf('NO LINE') > -1 && !n.cantSign && f.indexOf('EMPTY') < 0 && f.indexOf('NO PARTICIPATION') < 0) h += '<label style="display:block;margin-top:8px;color:#b45309"><input type="checkbox" id="lsrv-ovr"' + (st.override ? ' checked' : '') + '> Sign anyway, the line isn\'t needed</label>';
+    if (why) h += '<div style="margin-top:8px;color:#b91c1c;font-weight:600">' + esc(why) + '</div>';
+    h += '<div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">' +
+      '<a href="/groupnote/' + n.id + '/edit" target="_blank" rel="noopener" style="padding:8px 14px;border-radius:8px;border:1px solid #1a73e8;color:#1a73e8;text-decoration:none">Open note in LightningStep</a>' +
+      '<button type="button" id="lsrv-reload" style="padding:8px 14px;border-radius:8px;border:1px solid #999;background:#fff;cursor:pointer">Read it again</button>' +
+      '<button type="button" id="lsrv-skip" style="padding:8px 14px;border-radius:8px;border:1px solid #999;background:#fff;cursor:pointer">Skip</button>' +
+      '<button type="button" id="lsrv-sign"' + (why ? ' disabled' : '') + ' style="padding:8px 16px;border-radius:8px;border:0;background:' + (why ? '#d1d5db' : COLOR) + ';color:#fff;font-weight:700;cursor:' + (why ? 'not-allowed' : 'pointer') + '">Sign and lock &rarr; next</button></div>' +
+      '<div style="margin-top:6px;font-size:13px;color:#555">Fixed something in LightningStep? Click Read it again before you sign.</div>';
+    body.innerHTML = h;
+    var ov = $id('lsrv-ovr'); if (ov) ov.onchange = function () { st.override = ov.checked; drawReview(); };
+    $id('lsrv-skip').onclick = function () { if (st.busy) return; st.done.skipped.push(n); advance(); };
+    $id('lsrv-reload').onclick = function () { if (!st.busy) reread(n); };
+    $id('lsrv-sign').onclick = function () { if (!st.busy && !blockReason(n)) sign(n); };
+  }
+  function advance() { st.i++; st.override = false; st.msg = ''; nextReadable(); draw(); }
+  async function reread(n) {
+    st.busy = true;
+    try { var fresh = readNoteHtml(n.id, await getHtml('/groupnote/' + n.id + '/edit')); keepFresh(n, fresh); st.msg = fresh.signed ? 'This note is already signed.' : 'Read again.'; }
+    catch (e) { st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; }
+    finally { st.busy = false; }
+    if (n.signed) { st.done.signed.push(n); advance(); } else drawReview();
+  }
+  function keepFresh(n, fresh) { ['data', 'part', 'topic', 'ognote', 'datedoc', 'start', 'stop', 'duration', 'signed', 'eie', 'cantSign', 'objectives', 'empty', 'hasLine', 'lineBlank'].forEach(function (k) { n[k] = fresh[k]; }); }
+  // Signs exactly what she read: a fresh copy of the note's own form, with only Sign and Lock ticked.
+  async function sign(n) {
+    st.busy = true; var b = $id('lsrv-sign'); if (b) { b.disabled = true; b.textContent = 'Signing...'; }
+    try {
+      var h = await getHtml('/groupnote/' + n.id + '/edit');
+      var d = new DOMParser().parseFromString(h, 'text/html'), f = d.getElementById('frmgroup');
+      var fresh = readNoteHtml(n.id, h);
+      if (fresh.signed) { keepFresh(n, fresh); st.done.signed.push(n); st.busy = false; advance(); return; }
+      if (!f || fresh.eie) throw new Error('The note can\'t be signed (' + (fresh.eie ? 'entered in error' : 'no form') + ').');
+      if (fresh.data !== n.data || fresh.part !== n.part || fresh.topic !== n.topic) {
+        keepFresh(n, fresh); st.msg = '<span style="color:#b45309">The note changed since you read it. Read it again below, then sign.</span>'; st.busy = false; drawReview(); return;
+      }
+      if (fresh.cantSign) { keepFresh(n, fresh); throw new Error('Only the group\'s provider can sign this note.'); }
+      var fd = new FormData(f);
+      fd.delete('dss'); fd.append('dss', '1'); fd.delete('action');
+      fd.set('origin', location.origin + '/groupnote/' + n.id + '/edit');
+      var r = await fetch(f.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
+      if (!r.ok) throw new Error('LightningStep answered ' + r.status + '.');
+      var back = readNoteHtml(n.id, await getHtml('/groupnote/' + n.id + '/edit'));
+      if (!back.signed) throw new Error('LightningStep didn\'t sign it. Open the note and sign it there, or tell Mendy.');
+      keepFresh(n, back); st.done.signed.push(n); st.busy = false; advance();
+    } catch (e) {
+      st.busy = false; st.msg = '<span style="color:#b91c1c;font-weight:600">Not signed: ' + esc(e.message || e) + '</span>';
+      if (st.done.failed.indexOf(n) < 0) st.done.failed.push(n);
+      drawReview();
+    }
+  }
+  function drawSummary() {
+    var body = $id('lsrv-body'); if (!body) return;
+    var failed = st.done.failed.filter(function (x) { return st.done.signed.indexOf(x) < 0; });
+    var link = function (x) { return '<a href="/groupnote/' + x.id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">' + esc(x.who) + ' ' + esc(A.usDate(x.date)) + ' ' + esc(x.prog || '') + '</a>'; };
+    body.innerHTML = '<div style="margin-top:12px;font-size:17px"><b>Signed ' + st.done.signed.length + ', skipped ' + st.done.skipped.length + ', could not sign ' + failed.length + '.</b></div>' +
+      (st.done.skipped.length ? '<div style="margin-top:8px">Skipped: ' + st.done.skipped.map(link).join(', ') + '</div>' : '') +
+      (failed.length ? '<div style="margin-top:8px;color:#b91c1c">Could not sign: ' + failed.map(link).join(', ') + '</div>' : '') +
+      '<div style="margin-top:12px"><button type="button" id="lsrv-redo" style="padding:6px 14px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Check again</button></div>';
+    $id('lsrv-redo').onclick = function () { if (!st.busy) run(); };
+  }
+
+  return { open: open, _t: { readNoteHtml: readNoteHtml, flags: flags, shortName: shortName } };
 })();
 
 // ---------------------------------------------------------------------------------------------------------------
