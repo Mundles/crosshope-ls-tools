@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.1
+// @version      2.5.2
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -2612,6 +2612,8 @@ var RV = (function () {
     if (n.mark === 1 && saysAbs) out.push('SAYS ABSENT');
     if ((n.mark === 2 || n.mark === 3) && n.hasLine) out.push('SAYS PRESENT');
     if (!n.part) out.push('NO PARTICIPATION');
+    // 2.5.2: someone who wasn't there addressed no treatment plan objectives (seen 8 Dec: an absence note kept one).
+    if ((n.mark === 2 || n.mark === 3) && n.objectives > 0) out.push('OBJECTIVES ON ABSENT');
     return out;
   }
   // Why Sign is blocked for this note, or '' when it can be signed.
@@ -2620,6 +2622,7 @@ var RV = (function () {
     var f = flags(n);
     if (f.indexOf('EMPTY') > -1) return 'The note has no group text. Open it in LightningStep and write it first.';
     if (f.indexOf('NO PARTICIPATION') > -1) return 'Participation isn\'t picked. Open the note in LightningStep and pick it first.';
+    if (f.indexOf('OBJECTIVES ON ABSENT') > -1) return 'This patient was absent, but the note lists treatment plan objectives. Open the note in LightningStep and remove them (or run "for C.A." step 2 for this day, which takes them off).';
     if (f.indexOf('NO LINE') > -1 && !st.override) return 'There\'s no individual line for this patient. Add it, or tick "Sign anyway" above.';
     return '';
   }
