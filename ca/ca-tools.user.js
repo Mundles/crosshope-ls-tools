@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.0
+// @version      2.5.1
 // @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -639,7 +639,7 @@ var CA = (function () {
         '</div>';
     }).join('');
     var ab = absent();
-    if (ab.length) h += '<div style="margin-top:12px"><b>Not there</b> <span style="color:#555;font-size:13px">(their notes get the absence line and Participation N/A)</span><br>' + ab.map(function (r) { var info = (st.notes[r.clientId] || {}).info; return esc(r.short) + ' (' + esc(LBL[r.mark]) + (info && info.signed ? ', already signed' : info && wrongGroup(info, session()) ? ', its note ' + esc(wrongGroup(info, session())) + '. Not changed. Tell Mendy' : info && OURS.test(info.data) ? ', its group note becomes the absence line' : info && strip(info.data) && !isAbs(info.data) ? ', has other text, not changed. Open it and check it' : '') + ')'; }).join(', ') + '</div>';
+    if (ab.length) h += '<div style="margin-top:12px"><b>Not there</b> <span style="color:#555;font-size:13px">(their notes get the absence line and Participation N/A)</span><br>' + ab.map(function (r) { var info = (st.notes[r.clientId] || {}).info; return esc(r.short) + ' (' + esc(LBL[r.mark]) + (info && info.signed ? ', already signed' : info && wrongGroup(info, session()) ? ', its note ' + esc(wrongGroup(info, session())) + '. Not changed. Tell Mendy' : info && OURS.test(info.data) ? ', its group note becomes the absence line and its objectives come off' : info && strip(info.data) && !isAbs(info.data) ? ', has other text, not changed. Open it and check it' : '') + ')'; }).join(', ') + '</div>';
     h += '<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" id="lsca-savenotes" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save all notes</button></div>' +
       '<div style="margin-top:6px;font-size:13px;color:#555">Save all notes saves each note. It doesn\'t sign. The group\'s provider signs and locks the notes later.</div>';
     return h;
@@ -719,6 +719,16 @@ var CA = (function () {
           fd.set('origin', location.origin + '/groupnote/' + x.r.noteId + '/edit');
           var res = await fetch(f.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
           if (!res.ok) { bad.push(x.r.short + ': LightningStep answered ' + res.status + '.'); continue; }
+          // Someone who wasn't there addressed no objectives: when the note becomes the absence line, any objectives
+          // left on it from an earlier "Here" come off (the note screen's remove button, GET /txplan/removeaddressed/<id>).
+          var dropObjs = x.r.mark !== 1 && x.data !== null;
+          if (dropObjs) {
+            var rm = [].map.call(info.doc.querySelectorAll('.btnremoveobj'), function (b) { return b.value; }).filter(Boolean);
+            for (var q = 0; q < rm.length; q++) {
+              var ro = await A.send('GET', '/txplan/removeaddressed/' + encodeURIComponent(rm[q]));
+              if (!ro.ok) bad.push(x.r.short + ': a treatment plan objective didn\'t come off (' + ro.status + ').');
+            }
+          }
           for (var j = 0; j < x.objs.length; j++) {
             var o = await A.send('POST', '/txplan/addaddressed', { note_id: x.r.noteId, objective_id: x.objs[j], modelname: 'groupnote', client_id: x.r.clientId });
             if (!o.ok) bad.push(x.r.short + ': an objective didn\'t save (' + o.status + ').');
@@ -727,6 +737,7 @@ var CA = (function () {
           var want = x.data === null ? info.data : x.data;
           if (back.part !== x.part || strip(back.data) !== strip(want)) bad.push(x.r.short + ': the saved note doesn\'t match. Open it and check.');
           else if (back.signed) bad.push(x.r.short + ': the note shows as signed. Tell Mendy.');
+          else if (dropObjs && back.addressed) bad.push(x.r.short + ': the note still lists ' + back.addressed + ' treatment plan objective(s). Open it and remove them.');
           st.notes[x.r.clientId].info = back;
           if (st.notes[x.r.clientId]) st.notes[x.r.clientId].objs = {};
         } catch (e) { bad.push(x.r.short + ': ' + (e.message || e)); }
