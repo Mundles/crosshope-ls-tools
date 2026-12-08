@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.4.2
-// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Treatment plans and New letter (CrossHope letterhead in Word).
+// @version      2.5.0
+// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @match        https://restaurabh.sharepoint.com/sites/RestauraBH/*
@@ -92,7 +92,7 @@
 
   // Never print the button or the box.
   var st = document.createElement('style');
-  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd,#lsroi,#lsga{display:none!important}}';
+  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd,#lsroi,#lsga,#lsca,#lsca-bar{display:none!important}}';
   document.head.appendChild(st);
 
   var btn = document.createElement('button');
@@ -114,6 +114,7 @@
   }
   bar.appendChild(mk('lsroi-btn', 'ROI', '#4338ca', function () { openRoi(); }));
   bar.appendChild(mk('lsga-btn', 'Group attendance', '#15803d', function () { GA.open(); }));
+  bar.appendChild(mk('lsca-btn', 'for C.A.', '#9333ea', function () { CA.open(); }));
   var tpBtn = mk('lstp-btn', 'Treatment plans', '#0e7490', function () { TP.open(); });
   bar.appendChild(tpBtn);
   setTimeout(function () { try { TP.badge(tpBtn); } catch (e) {} }, 1500);
@@ -2066,7 +2067,400 @@ var GA = (function () {
     refresh('');
   }
 
-  return { open: open, busy: function () { return !!state.running; }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
+  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
+})();
+
+// ---------- for C.A. (2.5.0, 8 Dec 2026) ----------
+// One panel that runs a day's PHP or IOP group from start to finish, for a clinical assistant (C.A.):
+//   1. Attendance: everyone here by default, a quick "who wasn't there" pick, then one Save.
+//   2. Group note: the topic, the overall summary and the group text are written once and go into every
+//      present patient's note, with each patient's participation, own line and treatment plan objectives.
+//      Absent patients get the absence line. Each note is SAVED but never signed: Sign and Lock is the
+//      clinician's (LightningStep refuses it for anyone who isn't the group's provider anyway).
+//   3. Individual notes: opens each patient's Individual Note, dated for the group's day, ready to write.
+// Routes, recorded 8 Dec 2026 on Demo Wizardtest in session 1644 (Playwright, Mendy's login):
+//   POST /groupsession/markattendii {attendancetype_id, groupsession_id, secprovider_id 0, client_id, doc_id}
+//   GET  /groupnote/<id>/edit -> form #frmgroup; Save = POST that form (_method PUT) without dss. Saved unsigned.
+//        The note's own ognote is overwritten on save from the session's ognote (seen: set, then cleared), so the
+//        overall summary is written on the session: POST /groupsession/autoupdategrpsession {doc_id, fieldname, fieldval}.
+//   POST /txplan/addaddressed {note_id, objective_id, modelname groupnote, client_id} (LightningStep's own + button)
+//   GET  /listnote/<client>/create/prognote/edit?episodeId=<ep> makes an Individual Note draft and opens it.
+var CA = (function () {
+  var A = GA.api, esc = A.esc;
+  var $id = function (id) { return document.getElementById(id); };
+  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var strip = A.attStrip;
+  var COLOR = '#9333ea', LOC = 21;
+  var PARTS = ['Active/Engaged', 'Passive', 'Inattentive', 'Inactive/Disengaged', 'N/A'];
+  var ABS_TEXT = { 2: 'Client was absent from group today (excused).', 3: 'Client was absent from group today (unexcused).' };
+  var LINE = 'Individual participation and response: ';
+  var st = { date: '', program: 'PHP', step: 1, busy: false, gen: 0, rows: [], sessions: { PHP: [], IOP: [] }, want: {}, notes: {}, sess: null, msg: '', who: false, absType: 2 };
+  try { var sp = localStorage.getItem('lsca-program'); if (sp === 'PHP' || sp === 'IOP') st.program = sp; } catch (e) {}
+
+  function draftKey() { return 'lsca-draft|' + st.date + '|' + st.program; }
+  function draft() { try { return JSON.parse(sessionStorage.getItem(draftKey()) || '{}'); } catch (e) { return {}; } }
+  function saveDraft(d) { try { sessionStorage.setItem(draftKey(), JSON.stringify(d)); } catch (e) {} }
+  function session() { var s = st.sessions[st.program] || []; return s.length === 1 ? s[0] : null; }
+  function byClient(cid) { return st.rows.filter(function (r) { return r.clientId === cid; })[0]; }
+  function people() { return st.rows.filter(function (r) { return !r.notOnCensus && r.clientId; }); }
+  function present() { return people().filter(function (r) { return r.mark === 1; }); }
+  function absent() { return people().filter(function (r) { return r.mark === 2 || r.mark === 3; }); }
+  function tok() { return document.querySelector('meta[name="csrf-token"]').content; }
+
+  async function reload() {
+    var gen = ++st.gen, d = st.date, p = st.program;
+    var r = await A.load(d, p);
+    if (gen !== st.gen || d !== st.date || p !== st.program) return false;
+    st.rows = r.rows; st.sessions = r.sessions;
+    st.rows.forEach(function (x) { if (st.want[x.clientId] === undefined || x.mark) st.want[x.clientId] = x.mark || 1; });
+    return true;
+  }
+
+  // ---------- panel ----------
+  function shell() {
+    var b = document.createElement('div'); b.id = 'lsca';
+    b.style.cssText = 'position:fixed;top:30px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:90vh;overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
+    b.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">for C.A.: the day\'s group</b><span><button type="button" id="lsca-again" style="border:1px solid #ccc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;margin-right:6px">Check again</button><button type="button" id="lsca-x" style="font-size:22px;border:0;background:none;cursor:pointer" title="Close">&times;</button></span></div>' +
+      '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Day: <input type="date" id="lsca-date" max="' + st.date + '" value="' + st.date + '" style="font-size:15px;padding:3px 6px">' +
+      '<button type="button" data-prog="PHP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">PHP</button><button type="button" data-prog="IOP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">IOP</button></div>' +
+      '<div id="lsca-steps" style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"></div><div id="lsca-body"></div>';
+    document.body.appendChild(b);
+    $id('lsca-x').onclick = function () { if (st.busy) { alert('Still working. Please wait until it finishes.'); return; } b.remove(); };
+    $id('lsca-again').onclick = function () { if (!st.busy) refresh(''); };
+    $id('lsca-date').onchange = function () { var v = this.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { this.value = st.date; return; } st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
+    [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = function () { if (st.busy) return; st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
+  }
+  function stepsBar() {
+    var el = $id('lsca-steps'); if (!el) return;
+    var names = ['1. Attendance', '2. Group note', '3. Individual notes'];
+    el.innerHTML = names.map(function (n, i) { var on = st.step === i + 1; return '<button type="button" data-step="' + (i + 1) + '" style="padding:6px 12px;border-radius:8px;cursor:pointer;font-weight:600;border:2px solid ' + COLOR + ';' + (on ? 'background:' + COLOR + ';color:#fff' : 'background:#fff;color:' + COLOR) + '">' + n + '</button>'; }).join('');
+    [].forEach.call(el.querySelectorAll('[data-step]'), function (x) { x.onclick = function () { if (st.busy) return; go(Number(x.getAttribute('data-step'))); }; });
+    [].forEach.call(document.querySelectorAll('#lsca [data-prog]'), function (b) { var on = b.getAttribute('data-prog') === st.program; b.style.background = on ? COLOR : '#fff'; b.style.color = on ? '#fff' : COLOR; });
+  }
+  function go(n) {
+    if (n > 1 && !present().length && !absent().length) { st.msg = '<span style="color:#b91c1c">Save attendance first (step 1).</span>'; n = 1; }
+    st.step = n; st.msg = st.msg || ''; draw();
+    if (n === 2) loadNotes();
+  }
+  async function refresh(msg) {
+    if (msg !== undefined) st.msg = msg;
+    var body = $id('lsca-body'); if (!body) return;
+    body.innerHTML = '<div style="color:#555;margin-top:10px">Reading LightningStep...</div>';
+    try { if (await reload()) { draw(); if (st.step === 2) loadNotes(); } }
+    catch (e) { body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message) + ' Make sure you are signed in, then click Check again.</div>'; }
+  }
+  function head() {
+    var s = st.sessions[st.program] || [], today = st.date === A.todayCT();
+    var h = '<div style="margin-top:8px">Showing <b>' + st.program + ', ' + esc(A.usDate(st.date)) + '</b>' + (s.length === 1 ? ': ' + esc(s[0].groupName) + ', ' + esc(A.t12(s[0].start)) + ' to ' + esc(A.t12(s[0].stop)) + '. Provider (signs the notes): <b>' + esc(s[0].provider || 'none') + '</b>. <a href="/groupsession/' + s[0].id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the group</a>' : '') + '</div>';
+    if (st.msg) h += '<div id="lsca-msg" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + st.msg + '</div>';
+    if (!s.length) h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + st.program + ' group is set up for ' + esc(A.usDate(st.date)) + '.' + (today ? ' <button type="button" id="lsca-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + st.program + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">You become the group\'s provider. If the clinician must sign the notes, ask her to make the group instead.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
+    else if (s.length > 1) h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>There are ' + s.length + ' ' + st.program + ' groups for ' + esc(A.usDate(st.date)) + '. Everything is locked.</b> Working here would make a second note for the same patients. Tell Mendy which group stays.</div>';
+    return h;
+  }
+  function draw() {
+    stepsBar();
+    var body = $id('lsca-body'); if (!body) return;
+    var h = head();
+    var locked = !session();
+    if (!locked) h += st.step === 1 ? attHtml() : st.step === 2 ? noteHtml() : indHtml();
+    body.innerHTML = h;
+    var mk = $id('lsca-make'); if (mk) mk.onclick = makeToday;
+    if (locked) return;
+    if (st.step === 1) wireAtt(); else if (st.step === 2) wireNote(); else wireInd();
+  }
+
+  // ---------- 1. attendance ----------
+  var LBL = { 1: 'Here', 2: 'Absent excused', 3: 'Absent unexcused' };
+  function attHtml() {
+    var list = st.rows;
+    var h = '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+      '<button type="button" id="lsca-all" style="padding:6px 12px;border-radius:6px;border:0;background:#15803d;color:#fff;font-weight:600;cursor:pointer">Everyone here</button>' +
+      '<button type="button" id="lsca-who" style="padding:6px 12px;border-radius:6px;border:2px solid #b45309;background:' + (st.who ? '#b45309;color:#fff' : '#fff;color:#b45309') + ';font-weight:600;cursor:pointer">Who wasn\'t there?</button>' +
+      (st.who ? '<span>Tap each person who wasn\'t there. Mark them as <select id="lsca-abstype" style="font-size:15px"><option value="2"' + (st.absType === 2 ? ' selected' : '') + '>Absent excused</option><option value="3"' + (st.absType === 3 ? ' selected' : '') + '>Absent unexcused</option></select></span>' : '') + '</div>';
+    if (st.who) {
+      h += '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px">' + people().filter(function (r) { return r.enrolled || r.clientId; }).map(function (r) {
+        var off = st.want[r.clientId] !== 1;
+        return '<button type="button" data-chip="' + r.clientId + '" style="padding:6px 12px;border-radius:16px;cursor:pointer;font-weight:600;border:2px solid ' + (off ? '#b45309' : '#15803d') + ';background:' + (off ? '#fef3c7' : '#f0fdf4') + '">' + esc(r.short) + (off ? ' ✗' : ' ✓') + '</button>';
+      }).join('') + '</div>';
+    }
+    h += '<table style="width:100%;border-collapse:collapse;margin-top:10px;font-size:15px">' + list.map(function (r) {
+      var who = esc(r.short) + (r.charged ? ' <span style="font-size:12px;background:#fee2e2;color:#991b1b;border-radius:4px;padding:0 5px">Billed</span>' : '') + (r.mark ? ' <span style="font-size:12px;color:#555">(saved: ' + esc(LBL[r.mark]) + ')</span>' : '');
+      if (r.notOnCensus) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:#b91c1c">Not on the ' + st.program + ' census that day. Ask Mendy.</td></tr>';
+      if (!r.clientId) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:#b45309">Not on this group\'s list. Ask Mendy.</td></tr>';
+      return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + (!r.enrolled ? ' <span style="font-size:12px;color:#0369a1">(gets added to the group)</span>' : '') + '</td>' + [1, 2, 3].map(function (t) {
+        var on = st.want[r.clientId] === t, col = t === 1 ? '#15803d' : t === 2 ? '#b45309' : '#b91c1c';
+        return '<td style="padding:4px"><button type="button" data-cid="' + r.clientId + '" data-t="' + t + '" style="padding:5px 10px;border-radius:6px;cursor:pointer;font-weight:600;border:2px solid ' + col + ';' + (on ? 'background:' + col + ';color:#fff' : 'background:#fff;color:' + col) + '">' + LBL[t] + '</button></td>';
+      }).join('') + '</tr>';
+    }).join('') + '</table>';
+    var ch = changes();
+    h += '<div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="color:#555">' + ch.length + ' to save</span><span>' +
+      (ch.length ? '<button type="button" id="lsca-saveatt" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save attendance</button>' : '<button type="button" id="lsca-next1" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Next: group note →</button>') + '</span></div>' +
+      '<div style="margin-top:8px;font-size:13px;color:#555">Here makes the patient\'s group note and counts the day for billing. Absent takes the day off the census and out of billing.</div>';
+    return h;
+  }
+  function changes() { return people().filter(function (r) { var w = st.want[r.clientId]; return w && w !== r.mark; }); }
+  function wireAtt() {
+    $id('lsca-all').onclick = function () { people().forEach(function (r) { if (!r.mark) st.want[r.clientId] = 1; }); st.who = false; draw(); };
+    $id('lsca-who').onclick = function () { st.who = !st.who; draw(); };
+    var at = $id('lsca-abstype'); if (at) at.onchange = function () { st.absType = Number(at.value); people().forEach(function (r) { if (st.want[r.clientId] === 2 || st.want[r.clientId] === 3) if (!r.mark) st.want[r.clientId] = st.absType; }); draw(); };
+    [].forEach.call(document.querySelectorAll('#lsca [data-chip]'), function (b) { b.onclick = function () { var c = Number(b.getAttribute('data-chip')); st.want[c] = st.want[c] === 1 ? st.absType : 1; draw(); }; });
+    [].forEach.call(document.querySelectorAll('#lsca button[data-t]'), function (b) { b.onclick = function () { st.want[Number(b.getAttribute('data-cid'))] = Number(b.getAttribute('data-t')); draw(); }; });
+    var sv = $id('lsca-saveatt'); if (sv) sv.onclick = saveAtt;
+    var nx = $id('lsca-next1'); if (nx) nx.onclick = function () { go(2); };
+  }
+  // One mark with the same checks as Group attendance. Returns '' when it took, or the problem.
+  async function markOne(r, t) {
+    var s = session(); if (!s) return 'no single group that day';
+    if (t !== 1 && r.charged) return r.short + '\'s day is already billed. Tell Malky and Mendy before changing it.';
+    if (st.date < A.todayCT()) {
+      var adm = await A.send('POST', '/admission/getadmissionsdatatable', { inquiry_id: r.inquiryId, client_id: r.clientId, profile: 'client', draw: 1 });
+      if (!adm.ok || !adm.json || !Array.isArray(adm.json.data)) return 'Couldn\'t read ' + r.short + '\'s admissions, so this past day wasn\'t marked. Ask Mendy.';
+      var later = A.admissionStartedAfter(adm.json.data, st.date);
+      if (later) return r.short + ' has a newer admission (from ' + A.usDate(later) + '), so this past day wasn\'t marked. Ask Mendy.';
+    }
+    if (!r.enrolled) {
+      var en = await A.send('POST', '/groupsession/enrollclient', { groupsession_id: s.id, client_id: r.clientId, groupdef_id: A.ATT_PROGRAMS[st.program].groupdef, groupname: s.groupName });
+      if (!en.ok) return 'Couldn\'t add ' + r.short + ' to the group (' + en.status + ').';
+    }
+    var a = await A.send('POST', '/groupsession/markattendii', { attendancetype_id: t, groupsession_id: s.id, secprovider_id: 0, client_id: r.clientId, doc_id: r.mark ? (r.noteId || 0) : 0 });
+    if (!a.ok) return 'LightningStep didn\'t take the mark for ' + r.short + ' (' + a.status + ').';
+    return '';
+  }
+  async function saveAtt() {
+    if (st.busy) return;
+    var list = changes(); if (!list.length) return;
+    var here = list.filter(function (r) { return st.want[r.clientId] === 1; }), away = list.filter(function (r) { return st.want[r.clientId] !== 1; });
+    var redo = list.filter(function (r) { return r.mark; });
+    if (!confirm('Save attendance for ' + st.program + ', ' + A.usDate(st.date) + '?\n\nHere: ' + (here.map(function (r) { return r.short; }).join(', ') || 'nobody') + '\nNot there: ' + (away.map(function (r) { return r.short + ' (' + LBL[st.want[r.clientId]] + ')'; }).join(', ') || 'nobody') + (redo.length ? '\n\nChanged from before: ' + redo.map(function (r) { return r.short; }).join(', ') + '. Their notes are kept.' : ''))) return;
+    st.busy = true; var bad = [];
+    try {
+      for (var i = 0; i < list.length; i++) { st.msg = 'Saving ' + (i + 1) + ' of ' + list.length + '...'; draw(); var e = await markOne(list[i], st.want[list[i].clientId]); if (e) bad.push(e); }
+      await sleep(800); await reload();
+      var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== st.want[r.clientId]; });
+      st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
+      if (!missed.length && !bad.length) st.step = 2;
+      draw(); if (st.step === 2) loadNotes();
+    } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); }
+    finally { st.busy = false; }
+  }
+  async function makeToday() {
+    if (st.busy || st.date !== A.todayCT()) return;
+    st.busy = true;
+    try {
+      await reload();
+      if ((st.sessions[st.program] || []).length) { st.msg = 'Today\'s ' + st.program + ' group is already there.'; draw(); return; }
+      if (!confirm('Make today\'s ' + st.program + ' group? You will be its provider.')) return;
+      location.href = '/groupsession/create/' + A.ATT_PROGRAMS[st.program].groupdef;
+    } finally { st.busy = false; }
+  }
+
+  // ---------- 2. group note ----------
+  // Reads every marked patient's note: its text, participation, signed or not, and the treatment plan objectives.
+  async function readNote(id) {
+    var h = await (await fetch('/groupnote/' + id + '/edit', { credentials: 'same-origin' })).text();
+    var d = new DOMParser().parseFromString(h, 'text/html');
+    var f = d.getElementById('frmgroup');
+    var g = function (n) { var el = f && f.querySelector('[name="' + n + '"]'); return el ? el.value || '' : ''; };
+    var objs = [].map.call(d.querySelectorAll('#tblobjectives tr[id^="rowtxo"]'), function (tr) { var b = tr.querySelector('.btnaddobj'); var s = tr.querySelector('strong'); return b ? { id: Number(b.value), text: strip(s ? s.textContent : tr.textContent) } : null; }).filter(Boolean);
+    var addressed = d.querySelectorAll('.btnremoveobj').length;
+    var eie = /has been (marked|entered) (as|in) error/i.test(h);
+    return { id: id, doc: d, form: f, data: g('data'), part: g('participation'), topic: g('topic'), signed: !d.getElementById('dss'), eie: eie, objs: objs, addressed: addressed, ok: !!f };
+  }
+  async function loadNotes() {
+    var gen = st.gen, list = present().concat(absent());
+    var need = list.filter(function (r) { return r.noteId && !(st.notes[r.clientId] && st.notes[r.clientId].info); });
+    var s = session();
+    if (s && !st.sess) { try { var sh = await (await fetch('/groupsession/' + s.id + '/edit', { credentials: 'same-origin' })).text(); var sd = new DOMParser().parseFromString(sh, 'text/html'); st.sess = { id: s.id, topic: (sd.querySelector('#groupsession_form [name=topic]') || {}).value || '', ognote: (sd.querySelector('#groupsession_form [name=ognote]') || {}).value || '' }; } catch (e) {} }
+    if (!need.length) { draw(); return; }
+    st.msg = 'Reading ' + need.length + ' notes...'; draw();
+    for (var i = 0; i < need.length; i++) {
+      try { var info = await readNote(need[i].noteId); if (gen !== st.gen) return; var n = st.notes[need[i].clientId] = st.notes[need[i].clientId] || {}; n.info = info; if (n.part === undefined) n.part = info.part || (need[i].mark === 1 ? 'Active/Engaged' : 'N/A'); if (!n.objs) n.objs = {}; }
+      catch (e) {}
+    }
+    st.msg = ''; draw();
+  }
+  function noteHtml() {
+    var dr = draft(), s = st.sess || {};
+    var topic = dr.topic !== undefined ? dr.topic : (s.topic || st.program);
+    var summary = dr.summary !== undefined ? dr.summary : (s.ognote || '');
+    var h = '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#faf5ff;border:1px solid #d8b4fe">' +
+      '<b>Written once, goes into every patient\'s note</b>' +
+      '<div style="margin-top:8px">Topic or focus<br><input id="lsca-topic" maxlength="250" value="' + esc(topic) + '" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px"></div>' +
+      '<div style="margin-top:8px">Overall summary of session<br><textarea id="lsca-summary" rows="3" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc(summary) + '</textarea></div>' +
+      '<div style="margin-top:8px">Group note: what the group did today<br><textarea id="lsca-group" rows="7" placeholder="For example: The group began with a morning meditation. The group then..." style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc(dr.group || '') + '</textarea></div>' +
+      '<label style="display:block;margin-top:8px;font-weight:600"><input type="checkbox" id="lsca-dayok"' + (dr.dayok === st.date ? ' checked' : '') + '> This is what happened in group on ' + esc(A.usDate(st.date)) + ' (' + st.program + ')</label></div>';
+    var rows = present();
+    h += '<div style="margin-top:12px"><b>Each patient who was here</b> <span style="color:#555;font-size:13px">(their own line goes after "' + esc(LINE.trim()) + '")</span></div>';
+    h += rows.map(function (r) {
+      var n = st.notes[r.clientId] || {}, info = n.info;
+      if (!r.noteId) return '<div style="margin-top:8px;color:#b91c1c">' + esc(r.short) + ': no note yet. Click Check again.</div>';
+      if (!info) return '<div style="margin-top:8px;color:#555">' + esc(r.short) + ': reading...</div>';
+      if (info.signed) return '<div style="margin-top:8px;padding:8px;border-radius:8px;background:#f0fdf4">' + esc(r.short) + ': <b>already signed</b>. Not changed. <a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open</a></div>';
+      var has = strip(info.data).length > 0;
+      return '<div style="margin-top:8px;padding:8px;border-radius:8px;border:1px solid #e5e7eb">' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>' + esc(r.short) + '</b> Participation <select data-part="' + r.clientId + '" style="font-size:15px">' + PARTS.map(function (p) { return '<option' + (n.part === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') + '</select>' +
+        ' <a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-size:13px">Open note</a>' +
+        (has ? ' <label style="font-size:13px;color:#b45309"><input type="checkbox" data-replace="' + r.clientId + '"' + (n.replace ? ' checked' : '') + '> This note has text already. Replace it.</label>' : '') + '</div>' +
+        '<textarea data-line="' + r.clientId + '" rows="2" placeholder="How ' + esc(r.short) + ' took part and responded" style="width:100%;box-sizing:border-box;margin-top:6px;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc((dr.lines || {})[r.clientId] || '') + '</textarea>' +
+        (info.objs.length ? '<div style="margin-top:6px;font-size:14px"><b>Treatment plan objectives addressed</b>' + (info.addressed ? ' <span style="color:#555">(' + info.addressed + ' already on the note)</span>' : '') + info.objs.map(function (o) { return '<label style="display:block;margin-top:3px"><input type="checkbox" data-obj="' + r.clientId + ':' + o.id + '"' + (n.objs && n.objs[o.id] ? ' checked' : '') + '> ' + esc(o.text.slice(0, 220)) + '</label>'; }).join('') + '</div>' : '<div style="margin-top:6px;font-size:13px;color:#b45309">No treatment plan objectives to pick' + (info.addressed ? ' (' + info.addressed + ' already on the note)' : '. Tell the clinician if the treatment plan is missing.') + '</div>') +
+        '</div>';
+    }).join('');
+    var ab = absent();
+    if (ab.length) h += '<div style="margin-top:12px"><b>Not there</b> <span style="color:#555;font-size:13px">(their notes get the absence line and Participation N/A)</span><br>' + ab.map(function (r) { var info = (st.notes[r.clientId] || {}).info; return esc(r.short) + ' (' + esc(LBL[r.mark]) + (info && info.signed ? ', already signed' : info && strip(info.data) ? ', has text already, not changed' : '') + ')'; }).join(', ') + '</div>';
+    h += '<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" id="lsca-savenotes" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save all notes</button></div>' +
+      '<div style="margin-top:6px;font-size:13px;color:#555">Save all notes saves each note. It doesn\'t sign. The group\'s provider signs and locks the notes later.</div>';
+    return h;
+  }
+  function collect() {
+    var dr = draft();
+    var v = function (id) { var el = $id(id); return el ? el.value : undefined; };
+    if (v('lsca-topic') !== undefined) dr.topic = v('lsca-topic');
+    if (v('lsca-summary') !== undefined) dr.summary = v('lsca-summary');
+    if (v('lsca-group') !== undefined) dr.group = v('lsca-group');
+    var ok = $id('lsca-dayok'); if (ok) dr.dayok = ok.checked ? st.date : '';
+    dr.lines = dr.lines || {};
+    [].forEach.call(document.querySelectorAll('#lsca [data-line]'), function (t) { dr.lines[t.getAttribute('data-line')] = t.value; });
+    saveDraft(dr); return dr;
+  }
+  function wireNote() {
+    [].forEach.call(document.querySelectorAll('#lsca input[type=text],#lsca input:not([type]),#lsca textarea,#lsca-dayok'), function (el) { el.addEventListener('input', collect); el.addEventListener('change', collect); });
+    [].forEach.call(document.querySelectorAll('#lsca [data-part]'), function (s) { s.onchange = function () { (st.notes[Number(s.getAttribute('data-part'))] || {}).part = s.value; }; });
+    [].forEach.call(document.querySelectorAll('#lsca [data-replace]'), function (c) { c.onchange = function () { (st.notes[Number(c.getAttribute('data-replace'))] || {}).replace = c.checked; }; });
+    [].forEach.call(document.querySelectorAll('#lsca [data-obj]'), function (c) { c.onchange = function () { var p = c.getAttribute('data-obj').split(':'); var n = st.notes[Number(p[0])]; if (n) { n.objs = n.objs || {}; n.objs[p[1]] = c.checked; } }; });
+    var sv = $id('lsca-savenotes'); if (sv) sv.onclick = saveNotes;
+  }
+  function noteText(r, dr) {
+    if (r.mark !== 1) return ABS_TEXT[r.mark] || '';
+    var line = String((dr.lines || {})[r.clientId] || '').trim();
+    return String(dr.group || '').trim() + '\n\n' + LINE + line;
+  }
+  // Which notes this run changes, and what each gets.
+  function plan(dr) {
+    var out = [];
+    present().concat(absent()).forEach(function (r) {
+      var n = st.notes[r.clientId] || {}, info = n.info;
+      if (!r.noteId || !info || info.signed || info.eie) return;
+      var has = strip(info.data).length > 0;
+      if (has && (r.mark !== 1 || !n.replace)) {
+        // Text already there and not replacing: only participation, topic and objectives are filled.
+        out.push({ r: r, info: info, data: null, part: r.mark === 1 ? n.part : 'N/A', objs: r.mark === 1 ? Object.keys(n.objs || {}).filter(function (k) { return n.objs[k]; }).map(Number) : [] });
+        return;
+      }
+      out.push({ r: r, info: info, data: noteText(r, dr), part: r.mark === 1 ? n.part : 'N/A', objs: r.mark === 1 ? Object.keys(n.objs || {}).filter(function (k) { return n.objs[k]; }).map(Number) : [] });
+    });
+    return out;
+  }
+  async function saveNotes() {
+    if (st.busy) return;
+    var dr = collect(), s = session(); if (!s) return;
+    var group = String(dr.group || '').trim(), probs = [];
+    if (dr.dayok !== st.date) probs.push('Tick "This is what happened in group on ' + A.usDate(st.date) + '".');
+    if (present().length && group.length < 40) probs.push('Write the group note (what the group did).');
+    if (!String(dr.topic || '').trim()) probs.push('Fill in the topic.');
+    if (probs.length) { st.msg = '<span style="color:#b91c1c">Not saved yet: ' + esc(probs.join(' ')) + '</span>'; draw(); return; }
+    var p = plan(dr);
+    if (!p.length) { st.msg = 'Nothing to save: every note is signed or already done.'; draw(); return; }
+    var blank = p.filter(function (x) { return x.r.mark === 1 && x.data !== null && !String((dr.lines || {})[x.r.clientId] || '').trim(); });
+    if (!confirm('Save ' + p.length + ' notes for ' + st.program + ', ' + A.usDate(st.date) + '? They are saved, not signed.' + (blank.length ? '\n\nNo individual line yet for: ' + blank.map(function (x) { return x.r.short; }).join(', ') + '. Save anyway?' : ''))) return;
+    st.busy = true; var bad = [];
+    try {
+      // The overall summary and topic live on the group itself and LightningStep copies them into each note.
+      if (st.sess) {
+        var sets = [['topic', String(dr.topic || '').trim()], ['ognote', String(dr.summary || '').trim()]];
+        for (var k = 0; k < sets.length; k++) {
+          if (sets[k][1] === (st.sess[sets[k][0]] || '').trim()) continue;
+          var u = await A.send('POST', '/groupsession/autoupdategrpsession', { doc_id: s.id, fieldname: sets[k][0], fieldval: sets[k][1] });
+          if (!u.ok) bad.push('The group\'s ' + (sets[k][0] === 'ognote' ? 'overall summary' : 'topic') + ' didn\'t save (' + u.status + ').');
+        }
+      }
+      for (var i = 0; i < p.length; i++) {
+        var x = p[i];
+        st.msg = 'Saving ' + (i + 1) + ' of ' + p.length + ': ' + esc(x.r.short) + '...'; draw();
+        try {
+          var info = await readNote(x.r.noteId); // fresh copy right before the save
+          if (info.signed) { bad.push(x.r.short + ' was signed meanwhile. Not changed.'); continue; }
+          var f = info.form, fd = new FormData(f);
+          fd.delete('dss'); fd.delete('action');
+          fd.set('participation', x.part); fd.set('topic', String(dr.topic || '').trim());
+          fd.set('ognote', String(dr.summary || '').trim());
+          if (x.data !== null) fd.set('data', x.data);
+          fd.set('origin', location.origin + '/groupnote/' + x.r.noteId + '/edit');
+          var res = await fetch(f.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
+          if (!res.ok) { bad.push(x.r.short + ': LightningStep answered ' + res.status + '.'); continue; }
+          for (var j = 0; j < x.objs.length; j++) {
+            var o = await A.send('POST', '/txplan/addaddressed', { note_id: x.r.noteId, objective_id: x.objs[j], modelname: 'groupnote', client_id: x.r.clientId });
+            if (!o.ok) bad.push(x.r.short + ': an objective didn\'t save (' + o.status + ').');
+          }
+          var back = await readNote(x.r.noteId); // read back
+          var want = x.data === null ? info.data : x.data;
+          if (back.part !== x.part || strip(back.data) !== strip(want)) bad.push(x.r.short + ': the saved note doesn\'t match. Open it and check.');
+          else if (back.signed) bad.push(x.r.short + ': the note shows as signed. Tell Mendy.');
+          st.notes[x.r.clientId].info = back;
+          if (st.notes[x.r.clientId]) st.notes[x.r.clientId].objs = {};
+        } catch (e) { bad.push(x.r.short + ': ' + (e.message || e)); }
+      }
+      st.sess = null; await loadNotes();
+      st.msg = bad.length ? '<span style="color:#b91c1c">' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">All ' + p.length + ' notes saved (not signed).</b> Next: individual notes.';
+      if (!bad.length) st.step = 3;
+      draw();
+    } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); }
+    finally { st.busy = false; }
+  }
+
+  // ---------- 3. individual notes ----------
+  function startedKey(cid) { return 'lsca-ind|' + st.date + '|' + cid; }
+  function indHtml() {
+    var rows = present();
+    var h = '<div style="margin-top:10px">Start an Individual Note for each patient who needs one. It opens in a new tab, dated ' + esc(A.usDate(st.date)) + '. <b>Click once per patient:</b> each click makes a new note.</div>';
+    h += '<table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:15px">' + rows.map(function (r) {
+      var started = ''; try { started = localStorage.getItem(startedKey(r.clientId)) || ''; } catch (e) {}
+      return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + esc(r.short) + '</td><td style="padding:6px 4px">' +
+        (started ? '<a href="/prognote/' + esc(started) + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-weight:600">Open the note I started</a>' : '<button type="button" data-ind="' + r.clientId + '" style="padding:5px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Start individual note</button>') + '</td></tr>';
+    }).join('') + '</table>' +
+      '<div style="margin-top:10px;font-size:13px;color:#555">On the note: pick the Service (the code must match the time), write the note, and click SAVE. Don\'t tick Sign and Lock. The clinician signs.</div>';
+    return h;
+  }
+  function wireInd() {
+    [].forEach.call(document.querySelectorAll('#lsca [data-ind]'), function (b) { b.onclick = function () { startInd(Number(b.getAttribute('data-ind')), b); }; });
+  }
+  async function startInd(cid, b) {
+    var r = byClient(cid); if (!r || st.busy) return;
+    b.disabled = true; b.textContent = 'Opening...';
+    var w = window.open('about:blank', '_blank'); // opened now, so the browser doesn't block it
+    try {
+      var h = await (await fetch('/client/index/' + cid, { credentials: 'same-origin' })).text();
+      var url = (h.match(/\/listnote\/\d+\/create\/prognote\/edit\?episodeId=\d+/) || [])[0];
+      if (!url) throw new Error('Couldn\'t find ' + r.short + '\'s active episode. Ask Mendy.');
+      localStorage.setItem('lsca-open', JSON.stringify({ client: cid, date: st.date, who: r.short, at: Date.now() }));
+      w.location.href = url.replace(/&amp;/g, '&');
+      b.textContent = 'Opened';
+      setTimeout(function () { draw(); }, 6000);
+    } catch (e) { try { w.close(); } catch (e2) {} b.disabled = false; b.textContent = 'Start individual note'; alert(e.message || e); }
+  }
+  // Runs on every page: on an Individual Note the C.A. just started, sets the group's date and shows a banner.
+  function pageHook() {
+    var m = location.pathname.match(/^\/prognote\/(\d+)\/edit/); if (!m) return;
+    var o; try { o = JSON.parse(localStorage.getItem('lsca-open') || 'null'); } catch (e) {}
+    if (!o || Date.now() - o.at > 120000) return;
+    var cidEl = document.querySelector('input[name="client_id"]');
+    if (cidEl && Number(cidEl.value) !== o.client) return;
+    localStorage.removeItem('lsca-open');
+    try { localStorage.setItem('lsca-ind|' + o.date + '|' + o.client, m[1]); } catch (e) {}
+    var dt = document.querySelector('input[name="chosen_date"]');
+    var moved = false;
+    if (dt && dt.value !== o.date && !dt.disabled) { dt.value = o.date; try { window.jQuery(dt).trigger('change'); } catch (e) { dt.dispatchEvent(new Event('change', { bubbles: true })); } moved = true; }
+    var bar = document.createElement('div'); bar.id = 'lsca-bar';
+    bar.style.cssText = 'position:sticky;top:0;z-index:2147483645;background:' + COLOR + ';color:#fff;padding:10px 16px;font:600 15px system-ui,"Segoe UI",sans-serif';
+    bar.textContent = 'Individual note for ' + o.who + ', ' + A.usDate(o.date) + (moved ? ' (date set to the group\'s day)' : '') + '. 1) Pick the Service. 2) Write the note. 3) Click SAVE. Don\'t tick Sign and Lock: the clinician signs.';
+    document.body.insertBefore(bar, document.body.firstChild);
+  }
+
+  function open() {
+    var old = $id('lsca'); if (old) { if (!st.busy) old.remove(); return; }
+    st.date = A.todayCT(); st.step = 1; st.want = {}; st.notes = {}; st.sess = null; st.msg = ''; st.who = false;
+    shell(); refresh('');
+  }
+  return { open: open, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
 })();
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2180,6 +2574,6 @@ if (location.hostname === 'chtc.lightningstep.com' && document.querySelector('me
   setTimeout(function () { try { DG.sessionPage(); } catch (e) {} }, 800);
 }
 
-if (location.hostname === 'chtc.lightningstep.com') { try { LC.notePages(); } catch (e) {} }
+if (location.hostname === 'chtc.lightningstep.com') { try { LC.notePages(); } catch (e) {} try { CA.pageHook(); } catch (e) {} }
 if (location.hostname === 'chtc.lightningstep.com' && /^\/txplan\/(\d+\/edit|edit\/\d+)/.test(location.pathname)) { setTimeout(function () { try { TP.reviewDate(); } catch (e) {} }, 1200); }
 })();
