@@ -42,11 +42,15 @@ def body_params(req):
 def page_html(title, inner=''):
     return ('<!doctype html><html><head><meta name="csrf-token" content="mocktoken"><title>%s</title>'
             '<style>body{margin:0;font:14px system-ui,Segoe UI,sans-serif;background:#eef1f5}'
-            '.hdr{background:#1f3a5f;color:#fff;height:52px;display:flex;align-items:center;padding:0 18px;font-weight:600;font-size:18px}'
+            '#ls-main-header{background:#1b1e28;color:#fff;min-height:52px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:0 10px}'
+            '.hl{display:flex;align-items:center;gap:16px;font-weight:600;font-size:18px}.hl input{height:36px;width:200px;border:0;border-radius:6px;background:rgba(255,255,255,.1);color:#fff;padding:0 12px;font-size:14px}'
+            '.hr{display:flex;gap:18px;align-items:center;font-size:14px;opacity:.85}'
             '.side{position:fixed;top:52px;left:0;bottom:0;width:190px;background:#fff;border-right:1px solid #dde}'
             '.side div{padding:12px 16px;color:#334;border-bottom:1px solid #f0f0f4}'
             '.main{margin-left:190px;padding:24px}.card{background:#fff;border-radius:8px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08);height:520px}'
-            '</style></head><body><div class="hdr">Lightning Step &nbsp;<span style="font-weight:400;font-size:14px;opacity:.8">CrossHope (practice copy)</span></div>'
+            '</style></head><body><div id="ls-main-header" class="justify-content-between hidden-print">'
+            '<div class="hl">Lightning Step<input id="input_global_search" placeholder="Search"></div><div id="header-middle"></div>'
+            '<div class="hr"><span>CrossHope (practice copy)</span><span>&#128276;</span><span>Your Name &#9662;</span></div></div>'
             '<div class="side"><div>Home</div><div>Census</div><div>Group Notes</div><div>Calendar</div><div>Billing</div></div>'
             '<div class="main"><div class="card">%s</div></div></body></html>') % (title, inner)
 
@@ -157,7 +161,7 @@ def run(steps):
 if __name__ == '__main__':
     import importlib
     mod = importlib.import_module(sys.argv[1])
-    mod.S = S
+    mod.S = S; mod.SCRIPTS = SCRIPTS
     errs = run(mod.steps)
     print('page errors:', errs)
     if hasattr(mod, 'verify'):

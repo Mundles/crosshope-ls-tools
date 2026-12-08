@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.3
+// @version      2.5.4
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -2143,7 +2143,10 @@ var CA = (function () {
   // ---------- panel ----------
   function shell() {
     var b = document.createElement('div'); b.id = 'lsca';
-    b.style.cssText = 'position:fixed;top:30px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:90vh;overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
+    // 2.5.4: when the button is in the top bar (C.A. Tools), the panel opens just below it, so the button stays in view.
+    var top = 30, hb = $id('lsca-btn');
+    if (hb && hb.parentElement && hb.parentElement.id === 'header-middle') { var hr = hb.getBoundingClientRect(); if (hr.bottom > 0 && hr.bottom < 160) top = Math.round(hr.bottom + 10); }
+    b.style.cssText = 'position:fixed;top:' + top + 'px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:calc(100vh - ' + (top + 16) + 'px);overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
     b.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">for C.A.: the day\'s group</b><span><button type="button" id="lsca-again" style="border:1px solid #ccc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;margin-right:6px">Check again</button><button type="button" id="lsca-x" style="font-size:22px;border:0;background:none;cursor:pointer" title="Close">&times;</button></span></div>' +
       '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Day: <input type="date" id="lsca-date" max="' + st.date + '" value="' + st.date + '" style="font-size:15px;padding:3px 6px">' +
       '<button type="button" data-prog="PHP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">PHP</button><button type="button" data-prog="IOP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">IOP</button></div>' +

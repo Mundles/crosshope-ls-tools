@@ -55,15 +55,24 @@ shell = """
 // ---------- C.A. Tools shell ----------
 // Only the "for C.A." button. If Connie's full LS Forms script is also installed, it already made the
 // button, and this script adds nothing (one button, one duplicate-group guard per page).
+// 2.5.4: the button sits in the middle of LightningStep's dark top bar (its empty #header-middle slot), the
+// first place the C.A. looks, on every page. It is part of the bar, so it covers nothing and scrolls with it,
+// like Search. A page without that bar gets the old spot at the bottom right.
 if (document.querySelector('meta[name="csrf-token"]') && !/^\\/(login|password|session|logout)/i.test(location.pathname)) {
   setTimeout(function () {
     if (document.getElementById('lsca-btn')) return;
     var b = document.createElement('button');
     b.id = 'lsca-btn'; b.type = 'button'; b.textContent = 'for C.A.';
     b.title = 'Run the day\\'s group: attendance, one group note for everyone, then individual notes. Saves, never signs.';
-    b.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;background:#9333ea;color:#fff;border:0;border-radius:28px;padding:14px 26px;font:600 18px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
     b.onclick = function () { CA.open(); };
-    document.body.appendChild(b);
+    var mid = document.getElementById('header-middle');
+    if (mid) {
+      b.style.cssText = 'background:#9333ea;color:#fff;border:2px solid rgba(255,255,255,.6);border-radius:22px;padding:6px 32px;margin:0 12px;font:700 20px/24px system-ui,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 0 0 3px rgba(147,51,234,.35)';
+      mid.appendChild(b);
+    } else {
+      b.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;background:#9333ea;color:#fff;border:0;border-radius:28px;padding:14px 28px;font:700 20px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
+      document.body.appendChild(b);
+    }
     var st = document.createElement('style');
     st.textContent = '@media print{#lsca,#lsca-bar,#lsca-btn{display:none!important}}';
     document.head.appendChild(st);

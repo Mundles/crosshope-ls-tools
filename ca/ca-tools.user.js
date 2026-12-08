@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.3
+// @version      2.5.4
 // @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -421,7 +421,10 @@ var CA = (function () {
   // ---------- panel ----------
   function shell() {
     var b = document.createElement('div'); b.id = 'lsca';
-    b.style.cssText = 'position:fixed;top:30px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:90vh;overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
+    // 2.5.4: when the button is in the top bar (C.A. Tools), the panel opens just below it, so the button stays in view.
+    var top = 30, hb = $id('lsca-btn');
+    if (hb && hb.parentElement && hb.parentElement.id === 'header-middle') { var hr = hb.getBoundingClientRect(); if (hr.bottom > 0 && hr.bottom < 160) top = Math.round(hr.bottom + 10); }
+    b.style.cssText = 'position:fixed;top:' + top + 'px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:calc(100vh - ' + (top + 16) + 'px);overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
     b.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">for C.A.: the day\'s group</b><span><button type="button" id="lsca-again" style="border:1px solid #ccc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;margin-right:6px">Check again</button><button type="button" id="lsca-x" style="font-size:22px;border:0;background:none;cursor:pointer" title="Close">&times;</button></span></div>' +
       '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Day: <input type="date" id="lsca-date" max="' + st.date + '" value="' + st.date + '" style="font-size:15px;padding:3px 6px">' +
       '<button type="button" data-prog="PHP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">PHP</button><button type="button" data-prog="IOP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">IOP</button></div>' +
@@ -930,15 +933,24 @@ var DG = (function () {
 // ---------- C.A. Tools shell ----------
 // Only the "for C.A." button. If Connie's full LS Forms script is also installed, it already made the
 // button, and this script adds nothing (one button, one duplicate-group guard per page).
+// 2.5.4: the button sits in the middle of LightningStep's dark top bar (its empty #header-middle slot), the
+// first place the C.A. looks, on every page. It is part of the bar, so it covers nothing and scrolls with it,
+// like Search. A page without that bar gets the old spot at the bottom right.
 if (document.querySelector('meta[name="csrf-token"]') && !/^\/(login|password|session|logout)/i.test(location.pathname)) {
   setTimeout(function () {
     if (document.getElementById('lsca-btn')) return;
     var b = document.createElement('button');
     b.id = 'lsca-btn'; b.type = 'button'; b.textContent = 'for C.A.';
     b.title = 'Run the day\'s group: attendance, one group note for everyone, then individual notes. Saves, never signs.';
-    b.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;background:#9333ea;color:#fff;border:0;border-radius:28px;padding:14px 26px;font:600 18px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
     b.onclick = function () { CA.open(); };
-    document.body.appendChild(b);
+    var mid = document.getElementById('header-middle');
+    if (mid) {
+      b.style.cssText = 'background:#9333ea;color:#fff;border:2px solid rgba(255,255,255,.6);border-radius:22px;padding:6px 32px;margin:0 12px;font:700 20px/24px system-ui,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 0 0 3px rgba(147,51,234,.35)';
+      mid.appendChild(b);
+    } else {
+      b.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;background:#9333ea;color:#fff;border:0;border-radius:28px;padding:14px 28px;font:700 20px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
+      document.body.appendChild(b);
+    }
     var st = document.createElement('style');
     st.textContent = '@media print{#lsca,#lsca-bar,#lsca-btn{display:none!important}}';
     document.head.appendChild(st);
