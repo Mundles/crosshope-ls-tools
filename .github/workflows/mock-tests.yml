@@ -1,0 +1,18 @@
+name: Userscript mock tests
+on:
+  push:
+    paths: ["**.user.js", "tests/mock/**", "tools/build-ca.py", ".github/workflows/mock-tests.yml"]
+  workflow_dispatch:
+jobs:
+  mock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: C.A. Tools is built from LS Forms (tools/build-ca.py)
+        run: cp ca/ca-tools.user.js /tmp/ca.js && python3 tools/build-ca.py && cmp ca/ca-tools.user.js /tmp/ca.js
+      - run: bash tests/mock/run_all.sh

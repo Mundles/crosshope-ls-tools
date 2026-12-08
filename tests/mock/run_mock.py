@@ -1,0 +1,170 @@
+"""Runs the real LS Forms / C.A. Tools userscripts against a fake LightningStep (made-up patients, no real data),
+so the C.A. and Review & sign panels can be clicked through end to end and photographed for the cheat sheet.
+Every LightningStep call the script makes is answered here from an in-memory state."""
+import json, re, sys, urllib.parse
+from playwright.sync_api import sync_playwright
+
+import os
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+SCRIPTS = [open(os.path.join(REPO, x) if not os.path.isabs(x) else x).read() for x in os.environ.get('SCRIPTS', 'ls-forms.user.js').split(',')]
+OUT = os.environ.get('SHOTS', '/tmp/lsmock-shots')
+os.makedirs(OUT, exist_ok=True)
+TODAY = '2026-12-08'
+SID = 9001
+PROG = os.environ.get('PROG', 'IOP')  # real PHP notes store service_id 0 (seen 8 Dec 2026 on 6263, 6267, 6294, 6295)
+PNAME = 'PHP.' if PROG == 'PHP' else 'IOP. 1'
+PSVC = '219' if PROG == 'PHP' else '20'
+NOTE_SVC = '0' if PROG == 'PHP' else '20'
+P = [  # made-up test people only
+    {'cid': 1, 'inq': 101, 'census': 501, 'name': 'Wizardtest, Demo'},
+    {'cid': 2, 'inq': 102, 'census': 502, 'name': 'Apitest, Tess'},
+    {'cid': 3, 'inq': 103, 'census': 503, 'name': 'Sample, Bea'},
+    {'cid': 4, 'inq': 104, 'census': 504, 'name': 'Practice, Cal'},
+]
+S = {'marks': {p['cid']: 0 for p in P}, 'notes': {}, 'next_note': 7001, 'sess': {'topic': 'IOP', 'ognote': ''},
+     'calls': [], 'objs': {}}
+OBJ = {1: [(301, 'Client will use two coping skills when the urge to use comes up.'), (302, 'Client will attend one support meeting each week.')],
+       2: [(311, 'Client will name three relapse triggers.')], 3: [], 4: [(321, 'Client will practice one grounding skill daily.')]}
+
+def body_params(req):
+    ct = req.headers.get('content-type', '')
+    raw = req.post_data_buffer or b''
+    if 'multipart/form-data' in ct:
+        b = ct.split('boundary=')[1]
+        out = {}
+        for part in raw.split(('--' + b).encode()):
+            m = re.match(rb'\r\nContent-Disposition: form-data; name="([^"]+)"(?:; filename="[^"]*")?\r\n(?:Content-Type: [^\r]*\r\n)?\r\n(.*)\r\n$', part, re.S)
+            if m: out.setdefault(m.group(1).decode(), []).append(m.group(2).decode('utf-8', 'replace'))
+        return {k: v[-1] for k, v in out.items()}, out
+    q = urllib.parse.parse_qs(raw.decode('utf-8', 'replace'), keep_blank_values=True)
+    return {k: v[-1] for k, v in q.items()}, q
+
+def page_html(title, inner=''):
+    return ('<!doctype html><html><head><meta name="csrf-token" content="mocktoken"><title>%s</title>'
+            '<style>body{margin:0;font:14px system-ui,Segoe UI,sans-serif;background:#eef1f5}'
+            '.hdr{background:#1f3a5f;color:#fff;height:52px;display:flex;align-items:center;padding:0 18px;font-weight:600;font-size:18px}'
+            '.side{position:fixed;top:52px;left:0;bottom:0;width:190px;background:#fff;border-right:1px solid #dde}'
+            '.side div{padding:12px 16px;color:#334;border-bottom:1px solid #f0f0f4}'
+            '.main{margin-left:190px;padding:24px}.card{background:#fff;border-radius:8px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08);height:520px}'
+            '</style></head><body><div class="hdr">Lightning Step &nbsp;<span style="font-weight:400;font-size:14px;opacity:.8">CrossHope (practice copy)</span></div>'
+            '<div class="side"><div>Home</div><div>Census</div><div>Group Notes</div><div>Calendar</div><div>Billing</div></div>'
+            '<div class="main"><div class="card">%s</div></div></body></html>') % (title, inner)
+
+def note_for(cid):
+    for nid, n in S['notes'].items():
+        if n['cid'] == cid and not n.get('eie'): return nid
+    return 0
+
+def session_html():
+    rows = ''
+    for p in P:
+        nid = note_for(p['cid'])
+        rows += ('<tr id="mainrow%d"><td><script>var at = "%d"; var cid = "%d";</script>'
+                 '<a href="/client/index/%d?section=notes">%s</a> <span data-client_id="%d" data-inquiry_id="%d"></span>'
+                 '%s</td></tr>') % (p['cid'], S['marks'][p['cid']], p['cid'], p['cid'], p['name'], p['cid'], p['inq'],
+                                    ('<input type="hidden" id="note_id%d" name="note_id" value="%d">' % (p['cid'], nid)) if nid else '')
+    return ('<html><head><meta name="csrf-token" content="mocktoken"></head><body><form id="groupsession_form">'
+            '<input name="topic" value="%s"><textarea name="ognote">%s</textarea><input name="datedoc" value="%s"></form>'
+            '<table id="tblenroll">%s</table></body></html>') % (S['sess']['topic'], S['sess']['ognote'], TODAY, rows)
+
+def groupnote_html(nid):
+    n = S['notes'][nid]
+    opts = ''.join('<option%s>%s</option>' % (' selected' if n['part'] == o else '', o) for o in ['', 'Active/Engaged', 'Inactive/Disengaged', 'Inattentive', 'N/A', 'Passive'])
+    objrows = ''.join('<tr id="rowtxo%d"><td><button class="btnaddobj" value="%d"></button></td><td><strong>%s</strong></td></tr>' % (o, o, t)
+                      for o, t in OBJ[n['cid']] if o not in n['objs'])
+    done = ''.join('<button class="btnremoveobj" value="%d"></button>' % o for o in n['objs'])
+    sign = '' if n['signed'] else '<input type="checkbox" name="dss" value="1" id="dss">'
+    return ('<html><head><meta name="csrf-token" content="mocktoken"></head><body>'
+            '<div class="font-bold text-danger" style="display:none">This document has been marked as error.</div>'
+            '<form id="frmgroup" method="post" action="https://chtc.lightningstep.com/groupnote/%d">'
+            '<input type="hidden" name="_token" value="mocktoken"><input type="hidden" name="_method" value="PUT">'
+            '<input type="hidden" name="client_id" value="%d"><input type="hidden" name="groupsession_id" value="%d"><input type="hidden" name="service_id" value="%s">'
+            '<input type="hidden" name="origin" value="https://chtc.lightningstep.com/zendesk/jwt">'
+            '<input type="date" name="datedoc" value="%s"><input type="time" name="timestart" value="10:30:00"><input type="time" name="timestop" value="13:30:00">'
+            '<input name="duration" value="180"><select name="participation">%s</select><input name="topic" value="%s">'
+            '<textarea name="ognote">%s</textarea><table id="tblobjectives">%s</table>%s<textarea name="data">%s</textarea>%s'
+            '<input type="checkbox" id="iseie"></form></body></html>') % (nid, n['cid'], SID, n.get('svc', NOTE_SVC), TODAY, opts, n['topic'], S['sess']['ognote'], objrows, done, n['data'], sign)
+
+def handle(route, req):
+    u = urllib.parse.urlparse(req.url); path = u.path
+    prm, _ = body_params(req) if req.method == 'POST' else ({}, {})
+    S['calls'].append((req.method, path, {k: v for k, v in prm.items() if k != '_token'}))
+    J = lambda o: route.fulfill(status=200, content_type='application/json', body=json.dumps(o))
+    H = lambda h: route.fulfill(status=200, content_type='text/html', body=h)
+    if path in ('/home', '/'): return H(page_html('Home'))
+    if path == '/attendance/enrolleddatatable':
+        return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': PNAME, 'program': "<select><option value='%s' selected>%s</option></select>" % (PSVC, PROG)}
+                           for p in P if S['marks'][p['cid']] != 1]})
+    if path == '/attendance/attendeddatatable':
+        return J({'data': [{'name': p['name'], 'programname': PNAME, 'totalhours': '3.00', 'unenrollbutton': "<button value='%d'>-</button>" % p['census']}
+                           for p in P if S['marks'][p['cid']] == 1]})
+    if path == '/groupsession/listsupervisor':
+        ds = prm.get('datestart', TODAY); de = prm.get('dateend', TODAY)
+        ok = ds <= TODAY <= de
+        return J({'groupsessions': [{'id': SID, 'location_id': 21, 'groupname': PROG + ' (Cross Hope by Restaura)', 'datedoc': TODAY + ' 00:00:00',
+                                     'timestart': '10:30:00', 'timestop': '13:30:00', 'providername': 'Connie Taute'}] if ok else []})
+    if path == '/groupsession/%d/edit' % SID: return H(session_html())
+    if path == '/groupsession/markattendii':
+        cid = int(prm['client_id']); t = int(prm['attendancetype_id'])
+        S['marks'][cid] = t
+        if not note_for(cid):
+            nid = S['next_note']; S['next_note'] += 1
+            S['notes'][nid] = {'cid': cid, 'data': '', 'part': '', 'topic': 'IOP', 'signed': False, 'objs': set()}
+        return J({'groupnote': {'client_id': cid}})
+    if path == '/groupsession/enrollclient': return J({})
+    if path == '/groupsession/autoupdategrpsession':
+        S['sess'][prm['fieldname']] = prm['fieldval']; return J({'ok': 1})
+    m = re.match(r'^/groupnote/(\d+)/edit$', path)
+    if m: return H(groupnote_html(int(m.group(1))))
+    m = re.match(r'^/groupnote/(\d+)$', path)
+    if m and req.method == 'POST':
+        n = S['notes'][int(m.group(1))]
+        if not n['signed']:
+            n['data'] = prm.get('data', n['data']); n['part'] = prm.get('participation', n['part']); n['topic'] = prm.get('topic', n['topic'])
+            if prm.get('dss') == '1': n['signed'] = True
+        return H(page_html('Saved'))
+    m = re.match(r'^/txplan/removeaddressed/(\d+)$', path)
+    if m:
+        for n in S['notes'].values(): n['objs'].discard(int(m.group(1)))
+        return J({'ok': 1})
+    if path == '/txplan/addaddressed':
+        n = S['notes'][int(prm['note_id'])]; n['objs'].add(int(prm['objective_id'])); return J({'id': 1})
+    if path == '/home/census':
+        return J({'data': [{'client_id': p['cid'], 'inquiry_id': p['inq'], 'lnamefname': p['name'], 'location': 'Cross Hope'} for p in P]})
+    if path == '/admission/getadmissionsdatatable': return J({'data': [{'dateadmission': '2026-11-01', 'status': 'Admitted'}]})
+    m = re.match(r'^/client/index/(\d+)$', path)
+    if m: return H('<a href="/listnote/%s/create/prognote/edit?episodeId=9%s">New note</a>' % (m.group(1), m.group(1)))
+    if req.method == 'POST': return J({'data': []})
+    return H(page_html('Page'))
+
+def run(steps):
+    with sync_playwright() as pw:
+        _ch = os.environ.get('CHROME', '/usr/bin/google-chrome')
+        b = pw.chromium.launch(**({'executable_path': _ch} if os.path.exists(_ch) else {}), args=['--no-sandbox'])
+        ctx = b.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2, timezone_id='America/Chicago')
+        ctx.route('https://chtc.lightningstep.com/**', handle)
+        pg = ctx.new_page()
+        pg.on('dialog', lambda d: d.accept())
+        errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e)))
+        pg.goto('https://chtc.lightningstep.com/home')
+        for sc in SCRIPTS: pg.add_script_tag(content=sc)
+        pg.wait_for_timeout(2000)
+        steps(pg)
+        b.close()
+        return errs
+
+if __name__ == '__main__':
+    import importlib
+    mod = importlib.import_module(sys.argv[1])
+    mod.S = S
+    errs = run(mod.steps)
+    print('page errors:', errs)
+    if hasattr(mod, 'verify'):
+        bad = mod.verify(S, errs)
+        print('VERIFY:', 'PASS' if not bad else 'FAIL ' + '; '.join(bad))
+        if bad: sys.exit(1)
+    print('state marks:', S['marks'])
+    for nid, n in S['notes'].items(): print('note', nid, {k: (sorted(v) if isinstance(v, set) else v) for k, v in n.items()})
+    print('session:', S['sess'])
+    print('calls:', [(m, p) for m, p, _ in S['calls'] if not p.startswith('/attendance') and p not in ('/home',)][:60])

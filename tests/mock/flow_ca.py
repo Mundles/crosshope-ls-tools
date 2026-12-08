@@ -1,0 +1,42 @@
+import os
+OUT = os.environ.get('SHOTS', '/tmp/lsmock-shots') + '/'
+
+def shot(pg, name):
+    pg.wait_for_timeout(600)
+    pg.screenshot(path=OUT + name + '.png')
+
+def steps(pg):
+    shot(pg, '01_buttons')
+    pg.click('#lsca-btn'); pg.wait_for_timeout(800)
+    pg.click('#lsca [data-prog="IOP"]'); pg.wait_for_timeout(1500)
+    shot(pg, '02_ca_attendance')
+    # Who wasn't there: tap Sample B.
+    pg.click('#lsca-who'); pg.wait_for_timeout(300)
+    pg.click('#lsca [data-chip="3"]'); pg.wait_for_timeout(300)
+    shot(pg, '03_ca_who_wasnt_there')
+    pg.click('#lsca-saveatt'); pg.wait_for_timeout(3500)
+    shot(pg, '04_ca_group_note_empty')
+    pg.fill('#lsca-topic', 'Relapse prevention')
+    pg.fill('#lsca-summary', 'Five members attended. The group focused on relapse triggers and coping skills.')
+    pg.fill('#lsca-group', 'The group began with a check-in. Members then reviewed common relapse triggers and practiced a grounding skill. The group ended with a short goal for the evening.')
+    pg.check('#lsca-dayok')
+    pg.fill('#lsca [data-line="1"]', 'Demo named two triggers and practiced the grounding skill.')
+    pg.fill('#lsca [data-line="2"]', 'Tess listened and shared one coping skill.')
+    pg.select_option('#lsca [data-part="2"]', 'Passive')
+    pg.fill('#lsca [data-line="4"]', 'Cal led the check-in and gave feedback to peers.')
+    pg.check('#lsca [data-obj="1:301"]')
+    pg.check('#lsca [data-obj="4:321"]')
+    pg.wait_for_timeout(300)
+    shot(pg, '05_ca_group_note_filled')
+    pg.click('#lsca-savenotes'); pg.wait_for_timeout(5000)
+    shot(pg, '06_ca_individual_notes')
+    pg.click('#lsca-x'); pg.wait_for_timeout(300)
+    # Review & sign (Connie)
+    pg.click('#lsrv-btn'); pg.wait_for_timeout(800)
+    shot(pg, '07_rv_open')
+    pg.click('#lsrv-find'); pg.wait_for_timeout(4000)
+    shot(pg, '08_rv_list')
+    pg.click('#lsrv-start'); pg.wait_for_timeout(800)
+    shot(pg, '09_rv_review')
+    pg.click('#lsrv-sign'); pg.wait_for_timeout(3000)
+    shot(pg, '10_rv_after_sign')
