@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.4.1
+// @version      2.4.2
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -1916,6 +1916,11 @@ var GA = (function () {
     var note = r.noteId ? '<a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open note</a>' : '';
     return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td>' + cells + '<td style="padding:6px 4px">' + note + '</td></tr>';
   }
+  // 2.4.2: read-only row while two groups exist for the day.
+  function lockedRowHtml(r) {
+    return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + esc(r.short) + '</td><td colspan="3" style="padding:6px 4px;color:#555">' + (r.notOnCensus ? 'Not on the census that day' : r.mark ? esc(ATT_MARK[r.mark]) : 'Not marked') + '</td><td></td></tr>';
+  }
+  function tooManyGroups() { return (state.sessions[state.program] || []).length > 1; }
   function draw() {
     var body = $id('lsga-body'); if (!body) return;
     var p = state.program, s = state.sessions[p] || [], today = state.date === todayCT();
@@ -1925,16 +1930,21 @@ var GA = (function () {
     if (!s.length) {
       html += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + p + ' group is set up for ' + usDate(state.date) + '.' +
         (today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It opens the new group with you as the provider and today\'s ' + p + ' patients on its list. Then click Group attendance again.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
+    } else if (s.length > 1) {
+      // 2.4.2: two or more groups for one program and day. Marking is locked (7 Dec 2026: a second set of notes was made this way).
+      html += '<div id="lsga-locked" style="margin-top:10px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>There are ' + s.length + ' ' + p + ' groups for ' + esc(usDate(state.date)) + '. Marking is locked.</b> Marking here would make a second note for the same patients. Tell Mendy which group stays.<ul style="margin:6px 0 0 18px;padding:0">' +
+        s.map(function (x) { return '<li>' + esc(x.groupName) + ', ' + esc(t12(x.start)) + ' to ' + esc(t12(x.stop)) + ', provider ' + esc(x.provider || 'none') + ' <a href="/groupsession/' + x.id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open group ' + x.id + '</a></li>'; }).join('') + '</ul></div>';
     } else {
       var x = s[0];
-      html += '<div style="margin-top:8px;color:#444">' + esc(x.groupName) + ', ' + esc(t12(x.start)) + ' to ' + esc(t12(x.stop)) + '. Provider: ' + esc(x.provider || 'none') + '. <a href="/groupsession/' + x.id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the group</a>' + (s.length > 1 ? ' <b style="color:#b91c1c">(' + s.length + ' ' + p + ' groups that day: tell Mendy before marking)</b>' : '') + '</div>';
+      html += '<div style="margin-top:8px;color:#444">' + esc(x.groupName) + ', ' + esc(t12(x.start)) + ' to ' + esc(t12(x.stop)) + '. Provider: ' + esc(x.provider || 'none') + '. <a href="/groupsession/' + x.id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the group</a></div>';
     }
+    var locked = s.length > 1;
     var rows = state.rows || [];
     var unmarked = rows.filter(function (r) { return r.enrolled && !r.notOnCensus && !r.mark; });
     var marked = rows.filter(function (r) { return r.mark; }).length;
     html += '<div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><span style="color:#555">' + marked + ' of ' + rows.filter(function (r) { return !r.notOnCensus; }).length + ' marked</span>' +
-      (s.length && unmarked.length ? '<button type="button" id="lsga-all" style="padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Mark the ' + unmarked.length + ' not marked Present</button>' : '') + '</div>';
-    html += rows.length ? '<table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:15px">' + rows.map(rowHtml).join('') + '</table>' : '<div style="color:#777;margin-top:8px">Nobody on the ' + p + ' census that day.</div>';
+      (s.length && !locked && unmarked.length ? '<button type="button" id="lsga-all" style="padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Mark the ' + unmarked.length + ' not marked Present</button>' : '') + '</div>';
+    html += rows.length ? '<table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:15px">' + rows.map(locked ? lockedRowHtml : rowHtml).join('') + '</table>' : '<div style="color:#777;margin-top:8px">Nobody on the ' + p + ' census that day.</div>';
     body.innerHTML = html;
     var mk = $id('lsga-make'); if (mk) mk.onclick = makeToday;
     var all = $id('lsga-all'); if (all) all.onclick = function () { markAll(unmarked); };
@@ -1954,6 +1964,7 @@ var GA = (function () {
   async function markOne(r, t) {
     var s = session();
     if (!s) return 'no group that day';
+    if (tooManyGroups()) return 'There are two ' + state.program + ' groups that day. Marking is locked until Mendy says which one stays.';
     if (t !== 1 && r.charged) return r.short + '\'s day is already billed. Tell Malky and Mendy before changing it.';
     if (state.date < todayCT()) {
       // A past day: only when the patient's newest admission had started by then (see admissionStartedAfter). Fails closed.
@@ -2003,6 +2014,7 @@ var GA = (function () {
   async function add(cid) {
     if (state.running) return;
     var r = byClient(cid), s = session(); if (!r || !s) return;
+    if (tooManyGroups()) { state.msg = '<span style="color:#b91c1c">There are two ' + esc(state.program) + ' groups that day. Tell Mendy which one stays.</span>'; draw(); return; }
     state.running = true;
     try {
       var a = await send('POST', '/groupsession/enrollclient', { groupsession_id: s.id, client_id: cid, groupdef_id: ATT_PROGRAMS[state.program].groupdef, groupname: s.groupName });
@@ -2056,6 +2068,117 @@ var GA = (function () {
 
   return { open: open, busy: function () { return !!state.running; }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
 })();
+
+// ---------------------------------------------------------------------------------------------------------------
+// Duplicate group guard (2.4.2, 7 Dec 2026).
+// LightningStep's side menu links each group name straight to GET /groupsession/create/<groupdef>, which makes a new
+// session for TODAY at once, with no check for one that already exists. On 7 Dec Connie made a second IOP and PHP
+// group that way and then marked everyone twice. This guard:
+//  1. catches clicks on those links, reads today's groups (POST /groupsession/listsupervisor, live sessions only)
+//     and, when one with the same name already exists, offers to open it instead. It never makes a second one.
+//  2. on a group session page, shows a red banner when another live group with the same name exists that day.
+var DG = (function () {
+  var LOCS = [21, 20];
+  var norm = function (s) { return String(s == null ? '' : s).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var tok = function () { var m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; };
+  function todayCT() {
+    var p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    var g = function (t) { return (p.find(function (x) { return x.type === t; }) || {}).value; };
+    return g('year') + '-' + g('month') + '-' + g('day');
+  }
+  var usDate = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[2] + '/' + m[3] + '/' + m[1] : String(iso || ''); };
+  // Live sessions on one day at CrossHope and Georgia. Throws when LightningStep doesn't answer (callers fail closed).
+  async function sessionsOn(date) {
+    var out = [];
+    for (var i = 0; i < LOCS.length; i++) {
+      var t = tok();
+      var r = await fetch('/groupsession/listsupervisor', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': t, 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, body: new URLSearchParams({ _token: t, datestart: date, dateend: date, provider_id: 0, location_id: LOCS[i], subprogram_id: 0 }) });
+      if (!r.ok) throw new Error('LightningStep didn\'t answer (' + r.status + ')');
+      var j = await r.json();
+      var l = (j && j.groupsessions) || [];
+      if (!Array.isArray(l)) l = Object.keys(l).map(function (k) { return l[k]; });
+      l.forEach(function (s) { out.push({ id: Number(s.id), name: String(s.groupname || '').trim(), provider: String(s.providername || '').trim(), start: String(s.timestart || ''), location: Number(s.location_id) }); });
+    }
+    return out;
+  }
+  function sameName(list, name) { var n = norm(name); return list.filter(function (s) { return norm(s.name) === n; }); }
+
+  function modal(html, buttons) {
+    var old = document.getElementById('lsdg'); if (old) old.remove();
+    var b = document.createElement('div'); b.id = 'lsdg';
+    b.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid #b91c1c;border-radius:12px;padding:16px 18px;width:min(560px,94vw);font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
+    b.innerHTML = html + '<div id="lsdg-btns" style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end"></div>';
+    document.body.appendChild(b);
+    buttons.forEach(function (x) {
+      var k = document.createElement('button'); k.type = 'button'; k.textContent = x[0];
+      k.style.cssText = 'padding:8px 14px;border-radius:8px;font-weight:600;cursor:pointer;' + (x[2] ? 'border:0;background:' + x[2] + ';color:#fff' : 'border:1px solid #ccc;background:#fff;color:#111');
+      k.onclick = function () { b.remove(); if (x[1]) x[1](); };
+      b.querySelector('#lsdg-btns').appendChild(k);
+    });
+    return b;
+  }
+
+  async function check(href, name) {
+    modal('<b>Checking today\'s groups…</b>', []);
+    var list;
+    try { list = sameName(await sessionsOn(todayCT()), name); }
+    catch (e) {
+      modal('<b style="color:#b91c1c">Couldn\'t check whether today\'s ' + esc(name) + ' group already exists.</b><br>' + esc(e.message) + '. Nothing was made.',
+        [['Try again', function () { check(href, name); }, '#1a73e8'], ['Cancel']]);
+      return;
+    }
+    if (!list.length) { location.href = href; return; }
+    var x = list[0];
+    modal('<b style="font-size:17px;color:#b91c1c">Today\'s ' + esc(name) + ' group is already set up.</b>' +
+      '<div style="margin-top:8px">Provider: ' + esc(x.provider || 'none') + '. Making another one would put a second note on the same patients.</div>' +
+      (list.length > 1 ? '<div style="margin-top:6px;color:#b91c1c">There are already ' + list.length + ' of them today. Tell Mendy.</div>' : '') +
+      '<div style="margin-top:6px;color:#555;font-size:13px">Need a second group today on purpose? Ask Mendy.</div>',
+      [['Open today\'s group', function () { location.href = '/groupsession/' + x.id + '/edit'; }, '#15803d'], ['Cancel']]);
+  }
+
+  function hook() {
+    document.addEventListener('click', function (e) {
+      if (e.button !== 0 && e.type === 'click') return;
+      var a = e.target && e.target.closest ? e.target.closest('a[href*="/groupsession/create/"]') : null;
+      if (!a) return;
+      var m = (a.getAttribute('href') || '').match(/\/groupsession\/create\/(\d+)/); if (!m) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      check(a.getAttribute('href'), a.textContent);
+    }, true);
+    // Middle-click or "open in new tab" would skip the check: make those links plain clicks.
+    document.addEventListener('auxclick', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[href*="/groupsession/create/"]') : null;
+      if (a) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+  }
+
+  // On /groupsession/<id>/edit: banner when another live group with the same name exists that day.
+  async function sessionPage() {
+    var m = location.pathname.match(/^\/groupsession\/(\d+)\/edit/); if (!m) return;
+    var id = Number(m[1]);
+    var dateEl = document.querySelector('input[name="datedoc"]');
+    var date = dateEl && /^\d{4}-\d{2}-\d{2}$/.test(dateEl.value) ? dateEl.value : '';
+    if (!date) return;
+    var all;
+    try { all = await sessionsOn(date); } catch (e) { return; }
+    var me = all.filter(function (s) { return s.id === id; })[0]; if (!me) return;
+    var twins = sameName(all, me.name).filter(function (s) { return s.id !== id; });
+    if (!twins.length) return;
+    var bar = document.createElement('div'); bar.id = 'lsdg-bar';
+    bar.style.cssText = 'position:sticky;top:0;z-index:2147483645;background:#b91c1c;color:#fff;padding:10px 16px;font:600 15px system-ui,"Segoe UI",sans-serif';
+    bar.innerHTML = 'There is another ' + esc(me.name) + ' group on ' + esc(usDate(date)) + ': ' +
+      twins.map(function (s) { return '<a href="/groupsession/' + s.id + '/edit" style="color:#fff;text-decoration:underline">group ' + s.id + ' (' + esc(s.provider || 'no provider') + ')</a>'; }).join(', ') +
+      '. Don\'t mark anyone here until Mendy says which group stays.';
+    document.body.insertBefore(bar, document.body.firstChild);
+  }
+
+  return { hook: hook, sessionPage: sessionPage, _t: { norm: norm, sameName: sameName } };
+})();
+if (location.hostname === 'chtc.lightningstep.com' && document.querySelector('meta[name="csrf-token"]')) {
+  try { DG.hook(); } catch (e) {}
+  setTimeout(function () { try { DG.sessionPage(); } catch (e) {} }, 800);
+}
 
 if (location.hostname === 'chtc.lightningstep.com') { try { LC.notePages(); } catch (e) {} }
 if (location.hostname === 'chtc.lightningstep.com' && /^\/txplan\/(\d+\/edit|edit\/\d+)/.test(location.pathname)) { setTimeout(function () { try { TP.reviewDate(); } catch (e) {} }, 1200); }
