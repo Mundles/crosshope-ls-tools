@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.2
+// @version      2.5.3
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -2111,7 +2111,10 @@ var CA = (function () {
     if (!s || !info) return '';
     if (info.gsid && Number(info.gsid) !== Number(s.id)) return 'belongs to another group';
     var want = A.ATT_PROGRAMS[st.program].service;
-    if (info.svc && Number(info.svc) !== Number(want)) return 'is set up as ' + (Number(info.svc) === A.ATT_PROGRAMS.PHP.service ? 'PHP' : Number(info.svc) === A.ATT_PROGRAMS.IOP.service ? 'IOP' : 'service ' + info.svc) + ', but this is the ' + st.program + ' group';
+    // Real PHP notes store service 0 (seen 8 Dec 2026 on notes 6263, 6267, 6294, 6295; IOP notes store 20), so 0 or blank
+    // says nothing. Only a note that names the other program's service is refused.
+    var svc = Number(info.svc) || 0;
+    if (svc > 0 && svc !== Number(want)) return 'is set up as ' + (svc === A.ATT_PROGRAMS.PHP.service ? 'PHP' : svc === A.ATT_PROGRAMS.IOP.service ? 'IOP' : 'service ' + svc) + ', but this is the ' + st.program + ' group';
     return '';
   }
   var st = { date: '', program: 'PHP', step: 1, busy: false, gen: 0, rows: [], sessions: { PHP: [], IOP: [] }, want: {}, notes: {}, sess: null, msg: '', who: false, absType: 2 };
