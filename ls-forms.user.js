@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.5
+// @version      2.5.6
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -2808,13 +2808,10 @@ var RV = (function () {
   var BADGE_KEY = 'lsrv-badge';
   async function pending() {
     try { var c = JSON.parse(sessionStorage.getItem(BADGE_KEY) || 'null'); if (c && Date.now() - c.t < 120000) return c; } catch (e) {}
-    var uid = '';
-    try { uid = localStorage.getItem('lsrv-uid') || ''; } catch (e) {}
-    if (!uid) {
-      var v = await fetch('/home/getunsigned', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } }).then(function (r) { return r.text(); });
-      var m = v.match(/userId\s*=\s*\\?["'](\d+)/); if (!m) throw new Error('no user id');
-      uid = m[1]; try { localStorage.setItem('lsrv-uid', uid); } catch (e) {}
-    }
+    // The login is read every time (never remembered), so a different sign-in on this browser gets its own count.
+    var v = await fetch('/home/getunsigned', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } }).then(function (r) { return r.text(); });
+    var m = v.match(/userId\s*=\s*\\?["'](\d+)/); if (!m) throw new Error('no user id');
+    var uid = m[1];
     var j = await fetch('/dsschecks/getunsigned/' + uid, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } }).then(function (r) { return r.json(); });
     var rows = (j && j.data) || [];
     var g = rows.filter(function (r) { return r.modelname === 'groupnote' || /group note/i.test(r.title || ''); });
