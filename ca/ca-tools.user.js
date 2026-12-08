@@ -379,6 +379,19 @@ var CA = (function () {
   var PARTS = ['Active/Engaged', 'Passive', 'Inattentive', 'Inactive/Disengaged', 'N/A'];
   var ABS_TEXT = { 2: 'Client was absent from group today (excused).', 3: 'Client was absent from group today (unexcused).' };
   var LINE = 'Individual participation and response: ';
+  // Text this panel wrote: the absence line, or a group note with the individual line in it.
+  function isAbs(d) { var t = strip(d); return t === ABS_TEXT[2] || t === ABS_TEXT[3]; }
+  var OURS = /Individual participation and response\s*:/i;
+  // A note in this panel's shape: the group part, then "Individual participation and response:" and the patient's line.
+  function splitOurs(d) { var t = String(d || ''), i = t.search(OURS); if (i < 0) return null; return { group: t.slice(0, i).trim(), line: t.slice(i).replace(OURS, '').trim() }; }
+  // The note must belong to this group and carry this program's service (IOP 20, PHP 219).
+  function wrongGroup(info, s) {
+    if (!s || !info) return '';
+    if (info.gsid && Number(info.gsid) !== Number(s.id)) return 'belongs to another group';
+    var want = A.ATT_PROGRAMS[st.program].service;
+    if (info.svc && Number(info.svc) !== Number(want)) return 'is set up as ' + (Number(info.svc) === A.ATT_PROGRAMS.PHP.service ? 'PHP' : Number(info.svc) === A.ATT_PROGRAMS.IOP.service ? 'IOP' : 'service ' + info.svc) + ', but this is the ' + st.program + ' group';
+    return '';
+  }
   var st = { date: '', program: 'PHP', step: 1, busy: false, gen: 0, rows: [], sessions: { PHP: [], IOP: [] }, want: {}, notes: {}, sess: null, msg: '', who: false, absType: 2 };
   try { var sp = localStorage.getItem('lsca-program'); if (sp === 'PHP' || sp === 'IOP') st.program = sp; } catch (e) {}
 
@@ -484,7 +497,7 @@ var CA = (function () {
     var notPicked = people().filter(function (r) { return !r.mark && !st.want[r.clientId]; }).length;
     h += '<div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="color:#555">' + ch.length + ' to save' + (notPicked ? ' <b style="color:#b45309">(' + notPicked + ' not picked yet)</b>' : '') + '</span><span>' +
       (ch.length ? '<button type="button" id="lsca-saveatt" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save attendance</button>' : '<button type="button" id="lsca-next1" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Next: group note →</button>') + '</span></div>' +
-      '<div style="margin-top:8px;font-size:13px;color:#555">Here makes the patient\'s group note and counts the day for billing. Absent takes the day off the census and out of billing.</div>';
+      '<div style="margin-top:8px;font-size:13px;color:#555">Only patients on the ' + st.program + ' census that day are listed. Here makes the patient\'s ' + st.program + ' group note and counts the day for billing. Absent takes the day off the census and out of billing.</div>';
     return h;
   }
   function changes() { return people().filter(function (r) { var w = st.want[r.clientId]; return w && w !== r.mark; }); }
@@ -522,12 +535,14 @@ var CA = (function () {
     var list = changes(); if (!list.length) return;
     var here = list.filter(function (r) { return st.want[r.clientId] === 1; }), away = list.filter(function (r) { return st.want[r.clientId] !== 1; });
     var redo = list.filter(function (r) { return r.mark; });
-    if (!confirm('Save attendance for ' + st.program + ', ' + A.usDate(st.date) + '?\n\nHere: ' + (here.map(function (r) { return r.short; }).join(', ') || 'nobody') + '\nNot there: ' + (away.map(function (r) { return r.short + ' (' + LBL[st.want[r.clientId]] + ')'; }).join(', ') || 'nobody') + (redo.length ? '\n\nChanged from before: ' + redo.map(function (r) { return r.short; }).join(', ') + '. Their notes are kept.' : ''))) return;
+    if (!confirm('Save attendance for ' + st.program + ', ' + A.usDate(st.date) + '?\n\nHere: ' + (here.map(function (r) { return r.short; }).join(', ') || 'nobody') + '\nNot there: ' + (away.map(function (r) { return r.short + ' (' + LBL[st.want[r.clientId]] + ')'; }).join(', ') || 'nobody') + (redo.length ? '\n\nChanged from before: ' + redo.map(function (r) { return r.short; }).join(', ') + '. Their notes are kept. Step 2 fixes what the notes say.' : ''))) return;
     st.busy = true; var bad = [];
     try {
       var pin = session(), day = st.date;
       for (var i = 0; i < list.length; i++) { st.msg = 'Saving ' + (i + 1) + ' of ' + list.length + '...'; draw(); var e = await markOne(list[i], st.want[list[i].clientId], pin, day); if (e) bad.push(e); }
       await sleep(800); await reload();
+      // A changed mark changes what the note must say, so its note choices start over.
+      list.forEach(function (r) { delete st.notes[r.clientId]; });
       var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== st.want[r.clientId]; });
       st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
       if (!missed.length && !bad.length) st.step = 2;
@@ -558,7 +573,7 @@ var CA = (function () {
     // The "has been marked as error" line is always in the page (hidden); the Entered in Error box (#iseie) is only
     // there while the note is live, so its absence is the reliable sign (seen 8 Dec 2026 on note 6285).
     var eie = !d.getElementById('iseie');
-    return { id: id, doc: d, form: f, data: g('data'), part: g('participation'), topic: g('topic'), signed: !d.getElementById('dss'), eie: eie, objs: objs, addressed: addressed, ok: !!f };
+    return { id: id, doc: d, form: f, data: g('data'), part: g('participation'), topic: g('topic'), gsid: g('groupsession_id'), svc: g('service_id'), signed: !d.getElementById('dss'), eie: eie, objs: objs, addressed: addressed, ok: !!f };
   }
   async function loadNotes() {
     var gen = st.gen, list = present().concat(absent());
@@ -568,11 +583,32 @@ var CA = (function () {
     if (!need.length) { draw(); return; }
     st.msg = 'Reading ' + need.length + ' notes...'; draw();
     for (var i = 0; i < need.length; i++) {
-      try { var info = await readNote(need[i].noteId); if (gen !== st.gen) return; var n = st.notes[need[i].clientId] = st.notes[need[i].clientId] || {}; n.info = info; if (n.part === undefined) n.part = info.part || (need[i].mark === 1 ? 'Active/Engaged' : 'N/A'); if (!n.objs) n.objs = {}; }
+      try { var info = await readNote(need[i].noteId); if (gen !== st.gen) return; var n = st.notes[need[i].clientId] = st.notes[need[i].clientId] || {}; n.info = info; if (n.part === undefined) n.part = need[i].mark === 1 ? (info.part && !(info.part === 'N/A' && isAbs(info.data)) ? info.part : 'Active/Engaged') : 'N/A'; if (!n.objs) n.objs = {}; }
       catch (e) {}
     }
+    prefill();
     st.msg = ''; draw();
   }
+  // Notes already written in this panel's shape are pulled back in: the group part most of them share goes into the
+  // group box (if it's empty) and each patient's own line into their box (if empty). Those notes are then rewritten
+  // from the boxes, so what the C.A. sees is what gets saved. Notes with other text are shown, and kept unless replaced.
+  function prefill() {
+    var dr = draft(), count = {}, raw = {}, best = '', bestN = 0, changed = false;
+    present().forEach(function (r) {
+      var info = (st.notes[r.clientId] || {}).info, sp = info && splitOurs(info.data); if (!sp || !sp.group) return;
+      var k = strip(sp.group); count[k] = (count[k] || 0) + 1; raw[k] = raw[k] || sp.group;
+      if (count[k] > bestN) { bestN = count[k]; best = k; }
+    });
+    st.baseGroup = best;
+    if (best && !String(dr.group || '').trim()) { dr.group = raw[best]; changed = true; }
+    dr.lines = dr.lines || {};
+    present().forEach(function (r) {
+      var info = (st.notes[r.clientId] || {}).info, sp = info && splitOurs(info.data);
+      if (sp && strip(sp.group) === best && sp.line && !String(dr.lines[r.clientId] || '').trim()) { dr.lines[r.clientId] = sp.line; changed = true; }
+    });
+    if (changed) saveDraft(dr);
+  }
+  function ownShape(info) { var sp = info && splitOurs(info.data); return !!(sp && st.baseGroup && strip(sp.group) === st.baseGroup); }
   function noteHtml() {
     var dr = draft(), s = st.sess || {};
     var topic = dr.topic !== undefined ? dr.topic : (s.topic || st.program);
@@ -590,17 +626,20 @@ var CA = (function () {
       if (!r.noteId) return '<div style="margin-top:8px;color:#b91c1c">' + esc(r.short) + ': no note yet. Click Check again.</div>';
       if (!info) return '<div style="margin-top:8px;color:#555">' + esc(r.short) + ': reading...</div>';
       if (info.signed) return '<div style="margin-top:8px;padding:8px;border-radius:8px;background:#f0fdf4">' + esc(r.short) + ': <b>already signed</b>. Not changed. <a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open</a></div>';
-      var has = strip(info.data).length > 0;
+      var wrong = wrongGroup(info, session());
+      if (wrong) return '<div style="margin-top:8px;padding:8px;border-radius:8px;background:#fef2f2;color:#7f1d1d">' + esc(r.short) + '\'s note ' + esc(wrong) + '. Not changed. Tell Mendy. <a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open</a></div>';
+      var has = strip(info.data).length > 0, wasAbs = isAbs(info.data), mine = ownShape(info);
       return '<div style="margin-top:8px;padding:8px;border-radius:8px;border:1px solid #e5e7eb">' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>' + esc(r.short) + '</b> Participation <select data-part="' + r.clientId + '" style="font-size:15px">' + PARTS.map(function (p) { return '<option' + (n.part === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') + '</select>' +
         ' <a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-size:13px">Open note</a>' +
-        (has ? ' <label style="font-size:13px;color:#b45309"><input type="checkbox" data-replace="' + r.clientId + '"' + (n.replace ? ' checked' : '') + '> This note has text already. Replace it.</label>' : '') + '</div>' +
+        (wasAbs ? ' <span style="font-size:13px;color:#b45309">This note still says absent. Save all notes puts the group note in it.</span>' : mine ? ' <span style="font-size:13px;color:#15803d">Already written. The boxes show what the note says now. Save all notes saves any change.</span>' : has ? ' <label style="font-size:13px;color:#b45309"><input type="checkbox" data-replace="' + r.clientId + '"' + (n.replace ? ' checked' : '') + '> Replace it with the group note above</label>' : '') + '</div>' +
+        (has && !wasAbs && !mine ? '<div style="margin-top:6px;padding:6px 8px;border-left:3px solid #f59e0b;background:#fffbeb;font-size:13px;white-space:pre-wrap;max-height:160px;overflow:auto"><b>This note already has text. It is kept unless you tick Replace:</b>\n' + esc(String(info.data).trim().slice(0, 2000)) + '</div>' : '') +
         '<textarea data-line="' + r.clientId + '" rows="2" placeholder="How ' + esc(r.short) + ' took part and responded" style="font:inherit;width:100%;box-sizing:border-box;margin-top:6px;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc((dr.lines || {})[r.clientId] || '') + '</textarea>' +
         (info.objs.length ? '<div style="margin-top:6px;font-size:14px"><b>Treatment plan objectives addressed</b>' + (info.addressed ? ' <span style="color:#555">(' + info.addressed + ' already on the note)</span>' : '') + info.objs.map(function (o) { return '<label style="display:block;margin-top:3px"><input type="checkbox" data-obj="' + r.clientId + ':' + o.id + '"' + (n.objs && n.objs[o.id] ? ' checked' : '') + '> ' + esc(o.text.slice(0, 220)) + '</label>'; }).join('') + '</div>' : '<div style="margin-top:6px;font-size:13px;color:#b45309">No treatment plan objectives to pick' + (info.addressed ? ' (' + info.addressed + ' already on the note)' : '. Tell the clinician if the treatment plan is missing.') + '</div>') +
         '</div>';
     }).join('');
     var ab = absent();
-    if (ab.length) h += '<div style="margin-top:12px"><b>Not there</b> <span style="color:#555;font-size:13px">(their notes get the absence line and Participation N/A)</span><br>' + ab.map(function (r) { var info = (st.notes[r.clientId] || {}).info; return esc(r.short) + ' (' + esc(LBL[r.mark]) + (info && info.signed ? ', already signed' : info && strip(info.data) ? ', has text already, not changed' : '') + ')'; }).join(', ') + '</div>';
+    if (ab.length) h += '<div style="margin-top:12px"><b>Not there</b> <span style="color:#555;font-size:13px">(their notes get the absence line and Participation N/A)</span><br>' + ab.map(function (r) { var info = (st.notes[r.clientId] || {}).info; return esc(r.short) + ' (' + esc(LBL[r.mark]) + (info && info.signed ? ', already signed' : info && wrongGroup(info, session()) ? ', its note ' + esc(wrongGroup(info, session())) + '. Not changed. Tell Mendy' : info && OURS.test(info.data) ? ', its group note becomes the absence line' : info && strip(info.data) && !isAbs(info.data) ? ', has other text, not changed. Open it and check it' : '') + ')'; }).join(', ') + '</div>';
     h += '<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" id="lsca-savenotes" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save all notes</button></div>' +
       '<div style="margin-top:6px;font-size:13px;color:#555">Save all notes saves each note. It doesn\'t sign. The group\'s provider signs and locks the notes later.</div>';
     return h;
@@ -633,14 +672,12 @@ var CA = (function () {
     var out = [];
     present().concat(absent()).forEach(function (r) {
       var n = st.notes[r.clientId] || {}, info = n.info;
-      if (!r.noteId || !info || info.signed || info.eie) return;
-      var has = strip(info.data).length > 0;
-      if (has && (r.mark !== 1 || !n.replace)) {
-        // Text already there and not replacing: only participation, topic and objectives are filled.
-        out.push({ r: r, info: info, data: null, part: r.mark === 1 ? n.part : 'N/A', objs: r.mark === 1 ? Object.keys(n.objs || {}).filter(function (k) { return n.objs[k]; }).map(Number) : [] });
-        return;
-      }
-      out.push({ r: r, info: info, data: noteText(r, dr), part: r.mark === 1 ? n.part : 'N/A', objs: r.mark === 1 ? Object.keys(n.objs || {}).filter(function (k) { return n.objs[k]; }).map(Number) : [] });
+      if (!r.noteId || !info || info.signed || info.eie || wrongGroup(info, session())) return;
+      var has = strip(info.data).length > 0, abs = isAbs(info.data), ours = OURS.test(info.data);
+      // Text this panel wrote for the other mark (absent line on someone here, group note on someone absent) is
+      // always replaced. Other text already there is kept unless the C.A. ticks Replace (only for someone here).
+      var replace = !has || abs || (r.mark === 1 ? (!!n.replace || ownShape(info)) : ours);
+      out.push({ r: r, info: info, data: replace ? noteText(r, dr) : null, part: r.mark === 1 ? n.part : 'N/A', objs: r.mark === 1 ? Object.keys(n.objs || {}).filter(function (k) { return n.objs[k]; }).map(Number) : [] });
     });
     return out;
   }
@@ -673,6 +710,7 @@ var CA = (function () {
         try {
           var info = await readNote(x.r.noteId); // fresh copy right before the save
           if (info.signed) { bad.push(x.r.short + ' was signed meanwhile. Not changed.'); continue; }
+          var wg = wrongGroup(info, s); if (wg) { bad.push(x.r.short + '\'s note ' + wg + '. Not changed.'); continue; }
           var f = info.form, fd = new FormData(f);
           fd.delete('dss'); fd.delete('action');
           fd.set('participation', x.part); fd.set('topic', String(dr.topic || '').trim());
@@ -722,16 +760,20 @@ var CA = (function () {
     try { if (localStorage.getItem(startedKey(cid)) && !confirm('An individual note was already started for ' + r.short + ' on this day. Start another one?')) return; } catch (e0) {}
     b.disabled = true; b.textContent = 'Opening...';
     try { localStorage.setItem(startedKey(cid), 'opened'); } catch (e1) {}
-    var w = window.open('about:blank', '_blank'); // opened now, so the browser doesn't block it
+    var w = null; try { w = window.open('about:blank', '_blank'); } catch (e9) {} // opened now, so the browser doesn't block it
     try {
       var h = await (await fetch('/client/index/' + cid, { credentials: 'same-origin' })).text();
       var url = (h.match(/\/listnote\/\d+\/create\/prognote\/edit\?episodeId=\d+/) || [])[0];
       if (!url) throw new Error('Couldn\'t find ' + r.short + '\'s active episode. Ask Mendy.');
       localStorage.setItem('lsca-open', JSON.stringify({ client: cid, date: st.date, who: r.short, at: Date.now() }));
-      w.location.href = url.replace(/&amp;/g, '&');
-      b.textContent = 'Opened';
-      setTimeout(function () { draw(); }, 6000);
-    } catch (e) { try { w.close(); } catch (e2) {} b.disabled = false; b.textContent = 'Start individual note'; alert(e.message || e); }
+      // A blocked new tab (pop-up blocker) opens the note in this tab instead.
+      if (w) { w.location.href = url.replace(/&amp;/g, '&'); b.textContent = 'Opened'; setTimeout(function () { draw(); }, 6000); }
+      else { b.textContent = 'Opening here...'; location.href = url.replace(/&amp;/g, '&'); }
+    } catch (e) {
+      try { if (w) w.close(); } catch (e2) {}
+      try { localStorage.removeItem(startedKey(cid)); localStorage.removeItem('lsca-open'); } catch (e3) {}
+      st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw();
+    }
   }
   // Runs on every page: on an Individual Note the C.A. just started, sets the group's date and shows a banner.
   function pageHook() {
