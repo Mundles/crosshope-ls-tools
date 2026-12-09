@@ -1,7 +1,7 @@
 # Practice copy of LightningStep (mock) for the userscripts
 
 `run_mock.py` answers every LightningStep call the scripts make from an in-memory state with four made-up
-people, so the C.A. panel and Review & sign can be clicked through end to end with no network and no real data.
+people (19 with `MANY=1`, a full PHP day), so the C.A. panel and Review & sign can be clicked through end to end with no network and no real data.
 `bash tests/mock/run_all.sh` runs the flows below and checks each result (`VERIFY: PASS`).
 
 | Flow | What it proves |
@@ -12,6 +12,7 @@ people, so the C.A. panel and Review & sign can be clicked through end to end wi
 | `flow_ind` | Start individual note opens the new-note address in a new tab |
 | `flow_caonly`, `flow_both` | C.A. Tools alone shows one button, in the middle of the top bar (20px, panel opens below it; bottom right on a page with no top bar); with LS Forms installed too, still one button |
 | `flow_badge` | Count on Connie's Review & sign button (2.5.5): group notes waiting for her Sign and lock; red with the age once one is from a past day |
+| `flow_autosave` (`MANY=1 PROG=PHP`) | Step 2 saves by itself (2.5.7): click-out saves the group text into all 18 present notes, one patient's line saves alone, participation and an objective save on pick, closing the panel saves typed text, the status bar stays in view at the bottom of a 19-person list, and the warning shows next to the button. Nothing signed. The practice day is today in Central time (`TODAY=` to pin it) |
 | `flow_ca` | Screenshots of the whole C.A. run, no checks |
 | `guide_shots` | The pictures for the C.A. guide (run once with `SCRIPTS=ca/ca-tools.user.js`, once with `SCRIPTS=ls-forms.user.js`); see `tools/guide/` |
 
