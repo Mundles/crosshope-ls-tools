@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.7
+// @version      2.5.8
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -1937,7 +1937,9 @@ var GA = (function () {
     var p = state.program, s = state.sessions[p] || [], today = state.date === todayCT();
     [].forEach.call(document.querySelectorAll('#lsga [data-prog]'), function (b) { var on = b.getAttribute('data-prog') === p; b.style.background = on ? COLOR : '#fff'; b.style.color = on ? '#fff' : COLOR; });
     var html = '<div id="lsga-day" data-day="' + esc(state.date) + '" data-prog="' + p + '" style="margin-top:6px">Showing <b>' + p + ', ' + esc(usDate(state.date)) + '</b></div>';
-    html += state.msg ? '<div id="lsga-msg" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + state.msg + '</div>' : '';
+    // 2.5.8: the message stays in view at the top of the panel while scrolling a long list (a click at the bottom of a
+    // 19-person PHP list used to answer 3,000 px above, out of sight).
+    html += state.msg ? '<div id="lsga-msg" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9;position:sticky;top:-16px;z-index:3;border:2px solid #94a3b8;box-shadow:0 2px 6px rgba(0,0,0,.15);">' + state.msg + '</div>' : '';
     if (!s.length) {
       html += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + p + ' group is set up for ' + usDate(state.date) + '.' +
         (today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It opens the new group with you as the provider and today\'s ' + p + ' patients on its list. Then click Group attendance again.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
@@ -2810,7 +2812,7 @@ var RV = (function () {
     var n = st.notes;
     var where = st.mode === 'day' ? (st.prog === 'Both' ? 'PHP and IOP' : st.prog) + ', ' + A.usDate(st.date) : 'the last ' + DAYS_BACK + ' days';
     var h = '<div style="margin-top:10px"><b>' + n.length + ' unsigned note' + (n.length === 1 ? '' : 's') + '</b> for ' + esc(where) + '.</div>';
-    if (st.msg) h += '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + st.msg + '</div>';
+    if (st.msg) h += '<div class="lsrv-msg" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9;position:sticky;top:-16px;z-index:3;border:2px solid #94a3b8;box-shadow:0 2px 6px rgba(0,0,0,.15);">' + st.msg + '</div>';
     if (!n.length) { body.innerHTML = h + '<div style="color:#15803d;margin-top:8px">Nothing to sign.</div>'; return; }
     var cant = n.filter(function (x) { return x.cantSign; }).length;
     if (cant) h += '<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">' + cant + ' of these are on a group where you aren\'t the provider. Only the provider can sign them.</div>';
@@ -2832,7 +2834,7 @@ var RV = (function () {
     var n = st.notes[st.i]; if (!n) { st.view = 'summary'; drawSummary(); return; }
     var why = blockReason(n), f = flags(n);
     var h = '<div style="margin-top:10px;color:#555">Note ' + (st.i + 1) + ' of ' + st.notes.length + '</div>' +
-      (st.msg ? '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + st.msg + '</div>' : '') +
+      (st.msg ? '<div class="lsrv-msg" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9;position:sticky;top:-16px;z-index:3;border:2px solid #94a3b8;box-shadow:0 2px 6px rgba(0,0,0,.15);">' + st.msg + '</div>' : '') +
       '<div style="margin-top:6px;font-size:17px"><b>' + esc(n.who) + '</b>, ' + esc(A.usDate(n.date)) + ', ' + esc(n.prog) + ' (' + esc(MARK[n.mark] || '') + ')' + flagHtml(n) + '</div>' +
       '<div style="margin-top:4px;color:#444">' + esc(A.t12(n.start)) + ' to ' + esc(A.t12(n.stop)) + (n.duration ? ', ' + esc(n.duration) + ' minutes' : '') + '. Group provider: ' + esc(n.provider || 'none') + '. Objectives addressed: ' + n.objectives + '.</div>' +
       '<div style="margin-top:8px"><b>Topic:</b> ' + esc(n.topic || '-') + '</div>' +

@@ -13,4 +13,5 @@ run SCRIPTS=ls-forms.user.js,ca/ca-tools.user.js python3 run_mock.py flow_both
 run python3 run_mock.py flow_badge
 run MANY=1 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_autosave
 run MANY=1 PROG=PHP python3 run_mock.py flow_autosave
+run MANY=1 PROG=PHP python3 run_mock.py flow_ga_msg
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi

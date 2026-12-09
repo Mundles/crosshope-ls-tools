@@ -61,9 +61,11 @@ def ca_pictures(pg):
     pg.select_option('#lsca [data-part="2"]', 'Passive')
     pg.fill('#lsca [data-line="4"]', 'Cal led the check-in and gave feedback to peers.')
     pg.check('#lsca [data-obj="1:301"]'); pg.check('#lsca [data-obj="4:321"]')
+    # 2.5.7: clicking out of a box saves it; the bar at the top shows Saved.
+    pg.press('#lsca [data-line="4"]', 'Tab'); pg.wait_for_timeout(5000)
     pg.evaluate("document.getElementById('lsca').scrollTop = 0")
-    shot(pg, 'c03_groupnote', '#lsca', [[1, '#lsca-topic'], [2, '#lsca-summary'], [3, '#lsca-group'],
-                                        [5, '#lsca [data-part="2"]', 'right'], [6, '#lsca [data-line="2"]'], [7, '#lsca [data-obj="1:301"]'], [8, '#lsca-savenotes']])
+    shot(pg, 'c03_groupnote', '#lsca', [[1, '#lsca-topic'], [2, '#lsca-summary'], [3, '#lsca-group'], [4, '#lsca-status', 'right'],
+                                        [5, '#lsca [data-part="2"]', 'right'], [6, '#lsca [data-line="2"]'], [8, '#lsca-savenotes']])
     pg.click('#lsca-savenotes'); pg.wait_for_timeout(5000)
     # 4. Individual notes
     shot(pg, 'c04_individual', '#lsca', [[1, '#lsca [data-ind="1"]']])

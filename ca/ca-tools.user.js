@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.7
+// @version      2.5.8
 // @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -212,7 +212,9 @@ var GA = (function () {
     var p = state.program, s = state.sessions[p] || [], today = state.date === todayCT();
     [].forEach.call(document.querySelectorAll('#lsga [data-prog]'), function (b) { var on = b.getAttribute('data-prog') === p; b.style.background = on ? COLOR : '#fff'; b.style.color = on ? '#fff' : COLOR; });
     var html = '<div id="lsga-day" data-day="' + esc(state.date) + '" data-prog="' + p + '" style="margin-top:6px">Showing <b>' + p + ', ' + esc(usDate(state.date)) + '</b></div>';
-    html += state.msg ? '<div id="lsga-msg" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + state.msg + '</div>' : '';
+    // 2.5.8: the message stays in view at the top of the panel while scrolling a long list (a click at the bottom of a
+    // 19-person PHP list used to answer 3,000 px above, out of sight).
+    html += state.msg ? '<div id="lsga-msg" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9;position:sticky;top:-16px;z-index:3;border:2px solid #94a3b8;box-shadow:0 2px 6px rgba(0,0,0,.15);">' + state.msg + '</div>' : '';
     if (!s.length) {
       html += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + p + ' group is set up for ' + usDate(state.date) + '.' +
         (today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It opens the new group with you as the provider and today\'s ' + p + ' patients on its list. Then click Group attendance again.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
