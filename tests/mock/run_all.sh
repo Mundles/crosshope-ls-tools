@@ -56,4 +56,8 @@ run python3 run_mock.py flow_rev3_unreadclear
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev3_sesserase
 run MANY=1 PROG=PHP python3 run_mock.py flow_onscreen
 run MANY=1 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_onscreen
+run MANY=1 PROG=PHP python3 run_mock.py flow_rev4_make
+run MANY=1 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev4_make
+run MANY=1 PROG=PHP python3 run_mock.py flow_rev4_resume
+run MANY=1 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev4_resume
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi

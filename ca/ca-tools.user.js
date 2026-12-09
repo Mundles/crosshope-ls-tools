@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.11
+// @version      2.5.12
 // @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -326,28 +326,77 @@ var GA = (function () {
   }
   // 2.5.11: makes today's group without leaving the page. LightningStep's own address for it (the one its side menu
   // opens) makes the group and answers with the new group's page; its address carries the new group's id.
+  // 2.5.12 (review of 2.5.11): the answer is only a hint. makeGroupToday below calls the group made only when today's
+  // list shows exactly that group. A sign-in page means nothing was made; no answer at all means it may have been.
   async function createToday(p) {
-    var r = await fetch('/groupsession/create/' + ATT_PROGRAMS[p].groupdef, { credentials: 'same-origin' });
-    var m = String(r.url || '').match(/\/groupsession\/(\d+)\/edit/);
-    if (r.ok && !m) { var h = ''; try { h = await r.text(); } catch (e) {} m = h.match(/name="groupsession_id"[^>]*value="(\d+)"/) || h.match(/value="(\d+)"[^>]*name="groupsession_id"/); }
-    if (!r.ok || !m) throw new Error('LightningStep didn\'t show a new group (' + (r.ok ? 'no group page came back' : r.status) + '). Click Check again before trying again: it may have been made anyway.');
+    var MAYBE = ' Click Check again before trying again: the group may have been made anyway.';
+    var r, h = '';
+    try { r = await fetch('/groupsession/create/' + ATT_PROGRAMS[p].groupdef, { credentials: 'same-origin', cache: 'no-store' }); }
+    catch (e) { throw new Error('LightningStep didn\'t answer (' + (e.message || e) + ').' + MAYBE); }
+    var url = String(r.url || '');
+    try { h = await r.text(); } catch (e) {}
+    if (/\/(auth\/)?login(\/|\?|$)/i.test(url.replace(/^https?:\/\/[^\/]+/, '')) || (/name=["']password["']/i.test(h) && /login/i.test(url + h.slice(0, 4000)))) {
+      var so = new Error('You\'re signed out of LightningStep, so no group was made. Sign in, then click Check again.'); so.signedOut = true; throw so;
+    }
+    if (!r.ok) throw new Error('LightningStep answered ' + r.status + '.' + MAYBE);
+    var m = r.redirected ? url.match(/\/groupsession\/(\d+)\/edit(?:[?#]|$)/) : null; // live: the answer is the new group's page
+    if (!m && (/id=["']groupsession_form["']/.test(h) || /action=["'][^"']*\/groupsession\/\d+["']/.test(h))) m = h.match(/name="groupsession_id"[^>]*value="(\d+)"/) || h.match(/value="(\d+)"[^>]*name="groupsession_id"/);
+    if (!m) throw new Error('LightningStep didn\'t show a new group (no group page came back).' + MAYBE);
     return Number(m[1]);
   }
+  // 2.5.12: one Make for both windows (C.A. box and Group attendance). Checks LightningStep before and again after the
+  // question, makes the group in the background, and calls it made only when today's list shows exactly that group.
+  // If LightningStep named a group that isn't in today's list, Make stays refused in every tab of this browser for the
+  // day (a marker in localStorage), so a second click can't make a second group.
+  var MADE_KEY = 'lsca-made|';
+  function madeGet(d, p) { try { return Number(localStorage.getItem(MADE_KEY + d + '|' + p)) || 0; } catch (e) { return 0; } }
+  function madeSet(d, p, id) { try { if (id) localStorage.setItem(MADE_KEY + d + '|' + p, String(id)); else localStorage.removeItem(MADE_KEY + d + '|' + p); } catch (e) {} }
+  function redText(t) { return '<span style="color:#b91c1c">' + esc(t) + '</span>'; }
+  // ui: { date(): the window's chosen day, reload(): fresh read (false if the day or group changed), list(): that day's
+  // groups for p, say(html): show a message }. Returns true only when the group is made and showing.
+  async function makeGroupToday(p, ui) {
+    var d = todayCT();
+    if (ui.date() !== d) { ui.say(redText('Make works only for today. Pick today\'s date first.')); return false; }
+    async function check(after) {
+      ui.say('Checking LightningStep...');
+      if (!(await ui.reload()) || ui.date() !== d) { ui.say(redText('The day or group changed while checking. Nothing was made.')); return false; }
+      var list = ui.list(), mk = madeGet(d, p);
+      if (mk && list.some(function (s) { return s.id === mk; })) { madeSet(d, p, 0); mk = 0; }
+      if (mk) { ui.say(redText('A ' + p + ' group was made for today a short while ago (LightningStep group ' + mk + '), but it isn\'t showing in today\'s list. Don\'t make another one. Tell Mendy.')); return false; }
+      if (list.length) { ui.say('Today\'s ' + p + ' group is already there' + (after ? ' (someone made it a moment ago)' : '') + '. Nothing new was made.'); return false; }
+      return true;
+    }
+    if (!(await check(false))) return false;
+    ui.say('');
+    if (!confirm('Make today\'s ' + p + ' group? You will be its provider.')) return false;
+    if (!(await check(true))) return false; // the question can sit open for minutes: check again right before making
+    ui.say('Making today\'s ' + p + ' group...');
+    var id;
+    try { id = await createToday(p); }
+    catch (e) { if (!e.signedOut) { try { await ui.reload(); } catch (e2) {} } ui.say(redText(e.message || e)); return false; }
+    madeSet(d, p, id); // cleared once today's list shows it
+    var list = [];
+    for (var i = 0; i < 2; i++) {
+      try { await ui.reload(); } catch (e3) {}
+      list = ui.list();
+      if (list.some(function (s) { return s.id === id; })) break;
+      if (i === 0) await new Promise(function (res) { setTimeout(res, 2000); });
+    }
+    var has = list.some(function (s) { return s.id === id; });
+    if (has && list.length === 1) { madeSet(d, p, 0); return true; }
+    if (list.length > 1) { madeSet(d, p, 0); ui.say(redText('There are now ' + list.length + ' ' + p + ' groups for today. Don\'t mark anyone yet. Tell Mendy which one stays.')); return false; }
+    ui.say(redText('LightningStep answered with group ' + id + ', but it isn\'t showing for today at Cross Hope. Don\'t click Make again. Tell Mendy.'));
+    return false;
+  }
   async function makeToday() {
-    if (state.running || state.date !== todayCT()) return;
+    if (state.running) return;
     var p = state.program;
     state.running = true;
     try {
-      // Check again right before: never make a second group for the same day.
-      await reload();
-      if ((state.sessions[p] || []).length) { state.msg = 'Today\'s ' + p + ' group is already there.'; draw(); return; }
-      if (!confirm('Make today\'s ' + p + ' group? You will be its provider.')) return;
-      state.msg = 'Making today\'s ' + p + ' group...'; draw();
-      try { await createToday(p); state.msg = '<b style="color:#15803d">Today\'s ' + p + ' group is made, with you as its provider.</b>'; }
-      catch (e1) { state.msg = '<span style="color:#b91c1c">' + esc(e1.message || e1) + '</span>'; }
-      await reload(); draw();
-    } catch (e) { state.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw(); }
-    finally { state.running = false; }
+      var ok = await makeGroupToday(p, { date: function () { return state.date; }, reload: reload, list: function () { return state.sessions[p] || []; }, say: function (h) { state.msg = h; draw(); } });
+      if (ok) state.msg = '<b style="color:#15803d">Today\'s ' + p + ' group is made, with you as its provider.</b>';
+    } catch (e) { state.msg = redText(e.message || e); }
+    finally { state.running = false; draw(); }
   }
 
   function open() {
@@ -366,7 +415,7 @@ var GA = (function () {
     $id('lsga-again').onclick = function () { if (!state.running) refresh(''); };
     $id('lsga-date').onchange = function () {
       var v = this.value;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v > todayCT()) { this.value = state.date; return; }
+      if (state.running || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > todayCT()) { this.value = state.date; return; } // 2.5.12: not while working
       state.date = v; refresh('');
     };
     [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = function () {
@@ -378,7 +427,7 @@ var GA = (function () {
     refresh('');
   }
 
-  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, createToday: createToday, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
+  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, createToday: createToday, makeGroupToday: makeGroupToday, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
 })();
 
 // ---------- for C.A. (2.5.0, 8 Dec 2026) ----------
@@ -427,9 +476,27 @@ var CA = (function () {
   // 2.5.11: the box remembers, for this tab, that it's open and where she is (day, group, step). If the page changes
   // (a LightningStep link, a reload), it opens again in the same place. Closing it with × forgets that.
   var PANEL_KEY = 'lsca-panel';
-  function rememberPanel() { try { sessionStorage.setItem(PANEL_KEY, JSON.stringify({ date: st.date, program: st.program, step: st.step, at: Date.now() })); } catch (e) {} }
+  // 2.5.12 (review of 2.5.11): the place counts only on the Central day she chose it (never the next morning), only in
+  // the tab that saved it (a pop-up or copied tab gets a copy of sessionStorage, not the tab's name), and only for the
+  // same login (someone else signed in on this tab must not have her writing reopen and save under their name).
+  function tabName() { try { if (!window.name) window.name = 'lsca-' + Math.random().toString(36).slice(2, 10); return window.name; } catch (e) { return ''; } }
+  function rememberPanel() { try { sessionStorage.setItem(PANEL_KEY, JSON.stringify({ date: st.date, program: st.program, step: st.step, at: Date.now(), day: st.chosenOn || '', tab: tabName(), uid: st.uid || '' })); } catch (e) {} }
   function forgetPanel() { try { sessionStorage.removeItem(PANEL_KEY); } catch (e) {} }
-  function savedPanel() { try { var o = JSON.parse(sessionStorage.getItem(PANEL_KEY) || 'null'); if (o && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && (o.program === 'PHP' || o.program === 'IOP') && Date.now() - o.at < 12 * 3600 * 1000) return o; } catch (e) {} return null; }
+  function savedPanel(uid) {
+    try {
+      var o = JSON.parse(sessionStorage.getItem(PANEL_KEY) || 'null');
+      if (o && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && (o.program === 'PHP' || o.program === 'IOP') && Date.now() - o.at < 12 * 3600 * 1000 &&
+          o.day === A.todayCT() && o.date <= o.day && o.tab && o.tab === window.name && uid && o.uid === uid) return o;
+    } catch (e) {}
+    return null;
+  }
+  // This page's login (the same read as the Review & sign count), once per page.
+  var uidP = null;
+  function readUid() {
+    if (!uidP) uidP = fetch('/home/getunsigned', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+      .then(function (r) { return r.text(); }).then(function (v) { var m = v.match(/userId\s*=\s*\\?["'](\d+)/); return m ? m[1] : ''; }).catch(function () { return ''; });
+    return uidP;
+  }
   function draftKey() { return 'lsca-draft|' + st.date + '|' + st.program; }
   function draft() { try { return JSON.parse(sessionStorage.getItem(draftKey()) || '{}'); } catch (e) { return {}; } }
   function saveDraft(d) { try { sessionStorage.setItem(draftKey(), JSON.stringify(d)); } catch (e) {} }
@@ -463,7 +530,7 @@ var CA = (function () {
     if (hb && hb.parentElement && hb.parentElement.id === 'header-middle') { var hr = hb.getBoundingClientRect(); if (hr.bottom > 0 && hr.bottom < 160) top = Math.round(hr.bottom + 10); }
     b.style.cssText = 'position:fixed;top:' + top + 'px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:calc(100vh - ' + (top + 16) + 'px);overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
     b.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">for C.A.: the day\'s group</b><span><button type="button" id="lsca-again" style="border:1px solid #ccc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;margin-right:6px">Check again</button><button type="button" id="lsca-x" style="font-size:22px;border:0;background:none;cursor:pointer" title="Close">&times;</button></span></div>' +
-      '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Day: <input type="date" id="lsca-date" max="' + st.date + '" value="' + st.date + '" style="font-size:15px;padding:3px 6px">' +
+      '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Day: <input type="date" id="lsca-date" max="' + A.todayCT() + '" value="' + st.date + '" style="font-size:15px;padding:3px 6px">' +
       '<button type="button" data-prog="PHP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">PHP</button><button type="button" data-prog="IOP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">IOP</button></div>' +
       '<div id="lsca-steps" style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"></div><div id="lsca-body"></div>';
     document.body.appendChild(b);
@@ -488,7 +555,7 @@ var CA = (function () {
       return true;
     };
     var freshStatus = function () { AS.conf = {}; AS.err = ''; AS.lastOk = 0; st.shown = null; };
-    $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); if (!leaveOk()) { el.value = st.date; return; } freshStatus(); st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
+    $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); if (!leaveOk()) { el.value = st.date; return; } freshStatus(); st.date = v; st.chosenOn = A.todayCT(); st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
     [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = async function () { if (st.busy) return; await flush(); if (!leaveOk()) return; freshStatus(); st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
   }
   function stepsBar() {
@@ -510,8 +577,12 @@ var CA = (function () {
     body.innerHTML = '<div style="color:#555;margin-top:10px">Reading LightningStep...</div>';
     // Check again reads every note fresh (choices like participation and objectives are kept).
     Object.keys(st.notes).forEach(function (k) { delete st.notes[k].info; }); st.sess = null; st.shown = null; AS.err = ''; // 2.5.10
-    try { if (await reload()) { draw(); if (st.step === 2) loadNotes(); } }
-    catch (e) { body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message) + ' Make sure you are signed in, then click Check again.</div>'; }
+    try {
+      if (await reload()) {
+        if (st.resumeStep) { var rs = st.resumeStep; st.resumeStep = 0; if ((st.sessions[st.program] || []).length === 1) { go(rs); return; } } // 2.5.12
+        draw(); if (st.step === 2) loadNotes();
+      }
+    } catch (e) { body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message) + ' Make sure you are signed in, then click Check again.</div>'; }
   }
   function head() {
     var s = st.sessions[st.program] || [], today = st.date === A.todayCT();
@@ -625,19 +696,17 @@ var CA = (function () {
   }
   // 2.5.11: the group is made in the background and this box stays open (it used to go to the new group's page,
   // which closed the box and lost her place).
+  // 2.5.12: the shared Make (GA makeGroupToday): checks before and after the question, and says "made" only when
+  // today's list shows the new group. A click on another day says why instead of doing nothing.
   async function makeToday() {
-    if (st.busy || st.date !== A.todayCT()) return;
+    if (st.busy) return;
+    var p = st.program;
     st.busy = true;
     try {
-      await reload();
-      if ((st.sessions[st.program] || []).length) { st.msg = 'Today\'s ' + st.program + ' group is already there.'; draw(); return; }
-      if (!confirm('Make today\'s ' + st.program + ' group? You will be its provider.')) return;
-      st.msg = 'Making today\'s ' + st.program + ' group...'; draw();
-      try { await A.createToday(st.program); st.msg = '<b style="color:#15803d">Today\'s ' + st.program + ' group is made. Mark who was here below.</b>'; }
-      catch (e1) { st.msg = '<span style="color:#b91c1c">' + esc(e1.message || e1) + '</span>'; }
-      await reload(); draw();
-    } catch (e) { st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw(); }
-    finally { st.busy = false; }
+      var ok = await A.makeGroupToday(p, { date: function () { return st.date; }, reload: reload, list: function () { return st.sessions[p] || []; }, say: function (h) { st.msg = h; draw(); } });
+      if (ok) st.msg = '<b style="color:#15803d">Today\'s ' + p + ' group is made. Mark who was here below.</b>';
+    } catch (e) { st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; }
+    finally { st.busy = false; draw(); }
   }
 
   // ---------- 2. group note ----------
@@ -1112,7 +1181,7 @@ var CA = (function () {
     })();
     try { await AS.running; } finally { AS.running = null; asStatus(); }
   }
-  window.addEventListener('beforeunload', function (e) { if ($id('lsca') && (pending() || AS.err || confCount() || (st.date && draft().dirty))) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', function (e) { if ($id('lsca') && (st.busy || pending() || AS.err || confCount() || (st.date && draft().dirty))) { e.preventDefault(); e.returnValue = ''; } });
 
   function wireNote() {
     // Typing keeps a copy in this tab; clicking out of a box saves it to LightningStep.
@@ -1182,6 +1251,7 @@ var CA = (function () {
     b.disabled = true; b.textContent = 'Opening...';
     try { localStorage.setItem(startedKey(cid), 'opened'); } catch (e1) {}
     var w = null; try { w = window.open('about:blank', '_blank'); } catch (e9) {} // opened now, so the browser doesn't block it
+    try { if (w) w.sessionStorage.removeItem(PANEL_KEY); } catch (e8) {} // 2.5.12: the new tab gets a copy of this tab's sessionStorage
     try {
       var h = await (await fetch('/client/index/' + cid, { credentials: 'same-origin' })).text();
       var url = (h.match(/\/listnote\/\d+\/create\/prognote\/edit\?episodeId=\d+/) || [])[0];
@@ -1216,19 +1286,35 @@ var CA = (function () {
     document.body.insertBefore(bar, document.body.firstChild);
   }
 
-  function open() {
-    var old = $id('lsca'); if (old) { var cx = $id('lsca-x'); if (cx) cx.click(); else if (!st.busy) old.remove(); return; } // 2.5.10
-    st.date = A.todayCT(); st.step = 1; st.want = {}; st.notes = {}; st.sess = null; st.shown = null; st.msg = ''; st.who = false; AS.conf = {}; AS.err = ''; AS.lastOk = 0; // 2.5.10: a fresh status
-    var sp = savedPanel(); // 2.5.11: the box was open in this tab when the page changed: back to the same day, group and step
-    if (sp && sp.date <= A.todayCT()) { st.date = sp.date; st.program = sp.program; st.step = sp.step === 2 || sp.step === 3 ? sp.step : 1; }
-    shell(); refresh('');
+  async function open() {
+    // 2.5.12: the box can reopen by itself after a page change (2.5.11), and she may click "for C.A." out of habit right then.
+    // So the button never closes an open box (x does, with its save-first); it shows her where the box is instead.
+    var old = $id('lsca'); if (old) { try { old.animate([{ boxShadow: '0 0 0 8px ' + COLOR }, { boxShadow: '0 0 0 0 ' + COLOR }], { duration: 900 }); } catch (e) {} return; }
+    if (opening) return; // 2.5.12: the login is read first (below); a second click meanwhile does nothing more
+    opening = true;
+    try {
+      var uid = await readUid();
+      if ($id('lsca')) return;
+      st.uid = uid;
+      st.date = A.todayCT(); st.chosenOn = st.date; st.step = 1; st.resumeStep = 0; st.want = {}; st.notes = {}; st.sess = null; st.shown = null; st.msg = ''; st.who = false; AS.conf = {}; AS.err = ''; AS.lastOk = 0; // 2.5.10: a fresh status
+      var sp = savedPanel(uid); // 2.5.11: the box was open in this tab when the page changed: back to the same day, group and step
+      if (sp) {
+        st.date = sp.date; st.chosenOn = sp.day; st.program = sp.program;
+        st.resumeStep = sp.step === 2 || sp.step === 3 ? sp.step : 0; // 2.5.12: through go() after the first read, so "Save attendance first" still applies
+        try { localStorage.setItem('lsca-program', sp.program); } catch (e) {}
+      }
+      shell(); refresh('');
+    } finally { opening = false; }
   }
+  var opening = false;
   // 2.5.11: on page load, reopen the box if it was open in this tab. Not on sign-in pages, and not over a page where
   // something is being written (an edit or create page): there the "for C.A." button brings her back to her place.
+  // 2.5.12: and only for the same day, tab and login (savedPanel).
   function resume() {
-    if (!savedPanel() || $id('lsca')) return;
+    if ($id('lsca') || !window.name) return;
+    try { if (!sessionStorage.getItem(PANEL_KEY)) return; } catch (e) { return; }
     if (!document.querySelector('meta[name="csrf-token"]') || /^\/(auth|login|password|logout|session)/i.test(location.pathname) || /\/(edit|create)(\/|$)/i.test(location.pathname)) return;
-    setTimeout(function () { if (!$id('lsca') && savedPanel()) open(); }, 1500);
+    setTimeout(async function () { if ($id('lsca')) return; var uid = await readUid(); if (!$id('lsca') && savedPanel(uid)) open(); }, 1500);
   }
   return { open: open, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
 })();

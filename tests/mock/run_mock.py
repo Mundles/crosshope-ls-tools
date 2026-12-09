@@ -104,7 +104,7 @@ def handle(route, req):
     J = lambda o: route.fulfill(status=200, content_type='application/json', body=json.dumps(o))
     H = lambda h: route.fulfill(status=200, content_type='text/html', body=h)
     if path in ('/home', '/'): return H(page_html('Home'))
-    if path == '/home/getunsigned': return J({'view': '<script>const userId = "218";</script>'})
+    if path == '/home/getunsigned': return J({'view': '<script>const userId = "%s";</script>' % S.get('uid', '218')})  # 2.5.12: S['uid'] = another login
     if path == '/dsschecks/getunsigned/218':
         rows = [{'modelname': 'groupnote', 'title': 'Group Note', 'doc_id': nid, 'agedays': n.get('age', 0)} for nid, n in S['notes'].items() if not n['signed'] and not n.get('eie')]
         rows.append({'modelname': 'formdata', 'title': 'Biopsychosocial Assessment AR', 'doc_id': 1, 'agedays': 1})
@@ -117,14 +117,23 @@ def handle(route, req):
                            for p in P if S['marks'][p['cid']] == 1]})
     if path == '/groupsession/listsupervisor':
         ds = prm.get('datestart', TODAY); de = prm.get('dateend', TODAY)
-        ok = ds <= TODAY <= de and not (S.get('nosess') and not S.get('created'))  # 2.5.11: a day with no group yet
-        return J({'groupsessions': [{'id': SID, 'location_id': 21, 'groupname': PROG + ' (Cross Hope by Restaura)', 'datedoc': TODAY + ' 00:00:00',
-                                     'timestart': '10:30:00', 'timestop': '13:30:00', 'providername': 'Connie Taute'}] if ok else []})
+        made = S.get('created') and S.get('create_mode') != 'phantom'  # 2.5.12: 'phantom' = LightningStep names a group that never shows
+        ok = ds <= TODAY <= de and not (S.get('nosess') and not made)  # 2.5.11: a day with no group yet
+        one = lambda i: {'id': i, 'location_id': 21, 'groupname': PROG + ' (Cross Hope by Restaura)', 'datedoc': TODAY + ' 00:00:00',
+                         'timestart': '10:30:00', 'timestop': '13:30:00', 'providername': 'Connie Taute'}
+        two = S.get('create_mode') == 'two' and S.get('created')  # 2.5.12: someone else made one at the same moment
+        return J({'groupsessions': ([one(SID)] + ([one(SID + 1)] if two else [])) if ok else []})
     if path == '/groupsession/%d/edit' % SID: return H(session_html())
     if re.match(r'^/groupsession/create/\d+$', path):  # 2.5.11: LightningStep makes today's group and answers with its page
+        mode = S.get('create_mode', '')
+        if mode == 'abort': return route.abort()  # 2.5.12: no answer at all
+        if mode == 'login':  # 2.5.12: signed out: LightningStep answers with its sign-in page, nothing is made
+            return H('<html><body><form action="/auth/login" method="post"><input name="email"><input type="password" name="password"></form></body></html>')
         S['created'] = S.get('created', 0) + 1
+        if mode == '500': return route.fulfill(status=500, content_type='text/html', body='<html>Server error</html>')
         # (Live LightningStep redirects to /groupsession/<id>/edit; a redirect from a Playwright route makes fetch fail,
-        # so the practice copy answers with the group's page, which carries its groupsession_id.)
+        # so the practice copy answers with the group's page, which carries its groupsession_id. flow_rev4_make wraps
+        # fetch in the page to test the live redirect answer too.)
         return H(session_html())
     if path == '/groupsession/markattendii':
         cid = int(prm['client_id']); t = int(prm['attendancetype_id'])
