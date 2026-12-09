@@ -19,7 +19,6 @@ def steps(pg):
     pg.fill('#lsca-topic', 'Relapse prevention')
     pg.fill('#lsca-summary', 'Five members attended. The group focused on relapse triggers and coping skills.')
     pg.fill('#lsca-group', 'The group began with a check-in. Members then reviewed common relapse triggers and practiced a grounding skill. The group ended with a short goal for the evening.')
-    pg.check('#lsca-dayok')
     pg.fill('#lsca [data-line="1"]', 'Demo named two triggers and practiced the grounding skill.')
     pg.fill('#lsca [data-line="2"]', 'Tess listened and shared one coping skill.')
     pg.select_option('#lsca [data-part="2"]', 'Passive')

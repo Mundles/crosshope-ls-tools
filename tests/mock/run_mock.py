@@ -9,7 +9,10 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 SCRIPTS = [open(os.path.join(REPO, x) if not os.path.isabs(x) else x).read() for x in os.environ.get('SCRIPTS', 'ls-forms.user.js').split(',')]
 OUT = os.environ.get('SHOTS', '/tmp/lsmock-shots')
 os.makedirs(OUT, exist_ok=True)
-TODAY = '2026-12-08'
+# The practice day is today in Central time, like the panel's own today (it was a fixed 12/8, which broke on 12/9).
+from datetime import datetime as _dt
+from zoneinfo import ZoneInfo as _Z
+TODAY = os.environ.get('TODAY') or _dt.now(_Z('America/Chicago')).strftime('%Y-%m-%d')
 SID = 9001
 PROG = os.environ.get('PROG', 'IOP')  # real PHP notes store service_id 0 (seen 8 Dec 2026 on 6263, 6267, 6294, 6295)
 PNAME = 'PHP.' if PROG == 'PHP' else 'IOP. 1'
@@ -21,10 +24,14 @@ P = [  # made-up test people only
     {'cid': 3, 'inq': 103, 'census': 503, 'name': 'Sample, Bea'},
     {'cid': 4, 'inq': 104, 'census': 504, 'name': 'Practice, Cal'},
 ]
+if os.environ.get('MANY'):  # a full PHP day: 19 made-up people (2.5.7 tests: the panel gets long)
+    _FN = ['Abe', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kit', 'Lu', 'Mo', 'Ned', 'Oz']
+    P += [{'cid': c, 'inq': 100 + c, 'census': 500 + c, 'name': 'Mockperson, ' + _FN[c - 5]} for c in range(5, 20)]
 S = {'marks': {p['cid']: 0 for p in P}, 'notes': {}, 'next_note': 7001, 'sess': {'topic': 'IOP', 'ognote': ''},
      'calls': [], 'objs': {}}
 OBJ = {1: [(301, 'Client will use two coping skills when the urge to use comes up.'), (302, 'Client will attend one support meeting each week.')],
        2: [(311, 'Client will name three relapse triggers.')], 3: [], 4: [(321, 'Client will practice one grounding skill daily.')]}
+for _p in P: OBJ.setdefault(_p['cid'], [])
 
 def body_params(req):
     ct = req.headers.get('content-type', '')

@@ -56,14 +56,13 @@ def ca_pictures(pg):
     pg.fill('#lsca-topic', 'Relapse prevention')
     pg.fill('#lsca-summary', 'Five members attended. The group focused on relapse triggers and coping skills.')
     pg.fill('#lsca-group', 'The group began with a check-in. Members then reviewed common relapse triggers and practiced a grounding skill. The group ended with a short goal for the evening.')
-    pg.check('#lsca-dayok')
     pg.fill('#lsca [data-line="1"]', 'Demo named two triggers and practiced the grounding skill.')
     pg.fill('#lsca [data-line="2"]', 'Tess listened and shared one coping skill.')
     pg.select_option('#lsca [data-part="2"]', 'Passive')
     pg.fill('#lsca [data-line="4"]', 'Cal led the check-in and gave feedback to peers.')
     pg.check('#lsca [data-obj="1:301"]'); pg.check('#lsca [data-obj="4:321"]')
     pg.evaluate("document.getElementById('lsca').scrollTop = 0")
-    shot(pg, 'c03_groupnote', '#lsca', [[1, '#lsca-topic'], [2, '#lsca-summary'], [3, '#lsca-group'], [4, '#lsca-dayok'],
+    shot(pg, 'c03_groupnote', '#lsca', [[1, '#lsca-topic'], [2, '#lsca-summary'], [3, '#lsca-group'],
                                         [5, '#lsca [data-part="2"]', 'right'], [6, '#lsca [data-line="2"]'], [7, '#lsca [data-obj="1:301"]'], [8, '#lsca-savenotes']])
     pg.click('#lsca-savenotes'); pg.wait_for_timeout(5000)
     # 4. Individual notes
@@ -84,7 +83,6 @@ def connie_pictures(pg):
     pg.fill('#lsca-topic', 'Relapse prevention')
     pg.fill('#lsca-summary', 'Five members attended. The group focused on relapse triggers and coping skills.')
     pg.fill('#lsca-group', 'The group began with a check-in. Members then reviewed common relapse triggers and practiced a grounding skill. The group ended with a short goal for the evening.')
-    pg.check('#lsca-dayok')
     pg.fill('#lsca [data-line="1"]', 'Demo named two triggers and practiced the grounding skill.')
     pg.fill('#lsca [data-line="2"]', 'Tess listened and shared one coping skill.')
     pg.fill('#lsca [data-line="4"]', 'Cal led the check-in and gave feedback to peers.')

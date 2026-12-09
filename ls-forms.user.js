@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.6
+// @version      2.5.7
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -2127,6 +2127,11 @@ var CA = (function () {
   function draft() { try { return JSON.parse(sessionStorage.getItem(draftKey()) || '{}'); } catch (e) { return {}; } }
   function saveDraft(d) { try { sessionStorage.setItem(draftKey(), JSON.stringify(d)); } catch (e) {} }
   function session() { var s = st.sessions[st.program] || []; return s.length === 1 ? s[0] : null; }
+  // 2.5.7: the message also shows right above the Save button and is scrolled into view. On a 19-patient PHP day the
+  // top message was about 3,300 px above the button, so a refused Save looked like nothing happened (9 Dec 2026).
+  function msgNear() { return st.msg ? '<div id="lsca-msg-near" style="margin-top:12px;padding:8px 10px;border-radius:8px;background:#f1f5f9;border:2px solid ' + COLOR + '">' + st.msg + '</div>' : ''; }
+  function showNear() { var n = $id('lsca-msg-near'); if (n && n.scrollIntoView) n.scrollIntoView({ block: 'center' }); }
+  function toTop() { var pb = $id('lsca'); if (pb) pb.scrollTop = 0; }
   function byClient(cid) { return st.rows.filter(function (r) { return r.clientId === cid; })[0]; }
   function people() { return st.rows.filter(function (r) { return !r.notOnCensus && r.clientId; }); }
   function present() { return people().filter(function (r) { return r.mark === 1; }); }
@@ -2155,10 +2160,15 @@ var CA = (function () {
       '<button type="button" data-prog="PHP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">PHP</button><button type="button" data-prog="IOP" style="padding:5px 14px;border-radius:16px;border:2px solid ' + COLOR + ';font-weight:600;cursor:pointer">IOP</button></div>' +
       '<div id="lsca-steps" style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"></div><div id="lsca-body"></div>';
     document.body.appendChild(b);
-    $id('lsca-x').onclick = function () { if (st.busy) { alert('Still working. Please wait until it finishes.'); return; } b.remove(); };
-    $id('lsca-again').onclick = function () { if (!st.busy) refresh(''); };
-    $id('lsca-date').onchange = function () { var v = this.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { this.value = st.date; return; } st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
-    [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = function () { if (st.busy) return; st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
+    $id('lsca-x').onclick = async function () {
+      if (st.busy) { alert('Still working. Please wait until it finishes.'); return; }
+      // 2.5.7: closing saves first.
+      if (st.step === 2) { collect(); if (pending()) { asStatus(); await flush(); } if (AS.err && !confirm('Some notes didn\'t save:\n' + AS.err + '\n\nClose anyway? What you typed stays in this Chrome tab until you close the tab.')) return; }
+      b.remove();
+    };
+    $id('lsca-again').onclick = async function () { if (st.busy) return; await flush(); refresh(''); };
+    $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
+    [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = async function () { if (st.busy) return; await flush(); st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
   }
   function stepsBar() {
     var el = $id('lsca-steps'); if (!el) return;
@@ -2168,6 +2178,7 @@ var CA = (function () {
     [].forEach.call(document.querySelectorAll('#lsca [data-prog]'), function (b) { var on = b.getAttribute('data-prog') === st.program; b.style.background = on ? COLOR : '#fff'; b.style.color = on ? '#fff' : COLOR; });
   }
   function go(n) {
+    if (st.step === 2 && n !== 2) { collect(); flush(); } // 2.5.7: leaving step 2 saves what's waiting
     if (n > 1 && session() && !present().length && !absent().length) { st.msg = '<span style="color:#b91c1c">Save attendance first (step 1).</span>'; n = 1; }
     st.step = n; st.msg = st.msg || ''; draw();
     if (n === 2) loadNotes();
@@ -2226,6 +2237,7 @@ var CA = (function () {
     }).join('') + '</table>';
     var ch = changes();
     var notPicked = people().filter(function (r) { return !r.mark && !st.want[r.clientId]; }).length;
+    h += msgNear();
     h += '<div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="color:#555">' + ch.length + ' to save' + (notPicked ? ' <b style="color:#b45309">(' + notPicked + ' not picked yet)</b>' : '') + '</span><span>' +
       (ch.length ? '<button type="button" id="lsca-saveatt" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save attendance</button>' : '<button type="button" id="lsca-next1" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Next: group note →</button>') + '</span></div>' +
       '<div style="margin-top:8px;font-size:13px;color:#555">Only patients on the ' + st.program + ' census that day are listed. Here makes the patient\'s ' + st.program + ' group note and counts the day for billing. Absent takes the day off the census and out of billing.</div>';
@@ -2274,11 +2286,12 @@ var CA = (function () {
       await sleep(800); await reload();
       // A changed mark changes what the note must say, so its note choices start over.
       list.forEach(function (r) { delete st.notes[r.clientId]; });
+      var dk = draft(); list.forEach(function (r) { if (dk.parts) delete dk.parts[r.clientId]; if (dk.objs) delete dk.objs[r.clientId]; }); saveDraft(dk);
       var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== st.want[r.clientId]; });
       st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
       if (!missed.length && !bad.length) st.step = 2;
-      draw(); if (st.step === 2) loadNotes();
-    } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); }
+      draw(); if (st.step === 2) { toTop(); loadNotes(); } else showNear();
+    } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); showNear(); }
     finally { st.busy = false; }
   }
   async function makeToday() {
@@ -2313,12 +2326,18 @@ var CA = (function () {
     if (s && !st.sess) { try { var sh = await (await fetch('/groupsession/' + s.id + '/edit', { credentials: 'same-origin' })).text(); var sd = new DOMParser().parseFromString(sh, 'text/html'); st.sess = { id: s.id, topic: (sd.querySelector('#groupsession_form [name=topic]') || {}).value || '', ognote: (sd.querySelector('#groupsession_form [name=ognote]') || {}).value || '' }; } catch (e) {} }
     if (!need.length) { draw(); return; }
     st.msg = 'Reading ' + need.length + ' notes...'; draw();
+    var kept = draft(); // 2.5.7: participation and objective picks are kept in the tab's draft, like the typed text
     for (var i = 0; i < need.length; i++) {
-      try { var info = await readNote(need[i].noteId); if (gen !== st.gen) return; var n = st.notes[need[i].clientId] = st.notes[need[i].clientId] || {}; n.info = info; if (n.part === undefined) n.part = need[i].mark === 1 ? (info.part && !(info.part === 'N/A' && isAbs(info.data)) ? info.part : 'Active/Engaged') : 'N/A'; if (!n.objs) n.objs = {}; }
+      try { var info = await readNote(need[i].noteId); if (gen !== st.gen) return; var n = st.notes[need[i].clientId] = st.notes[need[i].clientId] || {}; n.info = info; if (n.part === undefined) n.part = need[i].mark === 1 ? (info.part && !(info.part === 'N/A' && isAbs(info.data)) ? info.part : 'Active/Engaged') : 'N/A';
+        var kp = (kept.parts || {})[need[i].clientId]; if (need[i].mark === 1 && PARTS.indexOf(kp) >= 0) n.part = kp;
+        if (!n.objs) { n.objs = {}; var ko = (kept.objs || {})[need[i].clientId] || {}; if (need[i].mark === 1) info.objs.forEach(function (o) { if (ko[o.id]) n.objs[o.id] = true; }); } }
       catch (e) {}
     }
     prefill();
     st.msg = ''; draw();
+    // 2.5.7: someone marked absent gets the absence line without a click.
+    var ac = {}; absent().forEach(function (r) { ac[r.clientId] = true; });
+    if (st.step === 2 && plan(draft(), ac).length) absent().forEach(function (r) { queueSave(r.clientId, 800); });
   }
   // Notes already written in this panel's shape are pulled back in: the group part most of them share goes into the
   // group box (if it's empty) and each patient's own line into their box (if empty). Those notes are then rewritten
@@ -2339,17 +2358,18 @@ var CA = (function () {
     });
     if (changed) saveDraft(dr);
   }
-  function ownShape(info) { var sp = info && splitOurs(info.data); return !!(sp && st.baseGroup && strip(sp.group) === st.baseGroup); }
+  function ownShape(info) { var sp = info && splitOurs(info.data); if (!sp) return false; var g = strip(sp.group); return !!(g && (g === st.baseGroup || AS.wrote[g])); }
   function noteHtml() {
     var dr = draft(), s = st.sess || {};
     var topic = dr.topic !== undefined ? dr.topic : (s.topic || st.program);
     var summary = dr.summary !== undefined ? dr.summary : (s.ognote || '');
-    var h = '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#faf5ff;border:1px solid #d8b4fe">' +
+    var h = statusHtml() + '<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#ede9fe;font-size:16px">Writing the notes for the <b>' + st.program + '</b> group on <b>' + esc(A.usDate(st.date)) + '</b></div>' +
+      '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#faf5ff;border:1px solid #d8b4fe">' +
       '<b>Written once, goes into every patient\'s note</b>' +
       '<div style="margin-top:8px">Topic or focus<br><input id="lsca-topic" maxlength="250" value="' + esc(topic) + '" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px"></div>' +
       '<div style="margin-top:8px">Overall summary of session<br><textarea id="lsca-summary" rows="3" style="font:inherit;width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc(summary) + '</textarea></div>' +
       '<div style="margin-top:8px">Group note: what the group did today<br><textarea id="lsca-group" rows="7" style="font:inherit;width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px" placeholder="For example: The group began with a morning meditation. The group then...">' + esc(dr.group || '') + '</textarea></div>' +
-      '<label style="display:block;margin-top:8px;font-weight:600"><input type="checkbox" id="lsca-dayok"' + (dr.dayok === st.date ? ' checked' : '') + '> This is what happened in group on ' + esc(A.usDate(st.date)) + ' (' + st.program + ')</label></div>';
+      '</div>';
     var rows = present();
     h += '<div style="margin-top:12px"><b>Each patient who was here</b> <span style="color:#555;font-size:13px">(their own line goes after "' + esc(LINE.trim()) + '")</span></div>';
     h += rows.map(function (r) {
@@ -2363,7 +2383,7 @@ var CA = (function () {
       return '<div style="margin-top:8px;padding:8px;border-radius:8px;border:1px solid #e5e7eb">' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>' + esc(r.short) + '</b> Participation <select data-part="' + r.clientId + '" style="font-size:15px">' + PARTS.map(function (p) { return '<option' + (n.part === p ? ' selected' : '') + '>' + p + '</option>'; }).join('') + '</select>' +
         ' <a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-size:13px">Open note</a>' +
-        (wasAbs ? ' <span style="font-size:13px;color:#b45309">This note still says absent. Save all notes puts the group note in it.</span>' : mine ? ' <span style="font-size:13px;color:#15803d">Already written. The boxes show what the note says now. Save all notes saves any change.</span>' : has ? ' <label style="font-size:13px;color:#b45309"><input type="checkbox" data-replace="' + r.clientId + '"' + (n.replace ? ' checked' : '') + '> Replace it with the group note above</label>' : '') + '</div>' +
+        (wasAbs ? ' <span style="font-size:13px;color:#b45309">This note still says absent. The group note goes in when it saves.</span>' : mine ? ' <span style="font-size:13px;color:#15803d">Already written. The boxes show what the note says now. Changes save by themselves.</span>' : has ? ' <label style="font-size:13px;color:#b45309"><input type="checkbox" data-replace="' + r.clientId + '"' + (n.replace ? ' checked' : '') + '> Replace it with the group note above</label>' : '') + '</div>' +
         (has && !wasAbs && !mine ? '<div style="margin-top:6px;padding:6px 8px;border-left:3px solid #f59e0b;background:#fffbeb;font-size:13px;white-space:pre-wrap;max-height:160px;overflow:auto"><b>This note already has text. It is kept unless you tick Replace:</b>\n' + esc(String(info.data).trim().slice(0, 2000)) + '</div>' : '') +
         '<textarea data-line="' + r.clientId + '" rows="2" placeholder="How ' + esc(r.short) + ' took part and responded" style="font:inherit;width:100%;box-sizing:border-box;margin-top:6px;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc((dr.lines || {})[r.clientId] || '') + '</textarea>' +
         (info.objs.length ? '<div style="margin-top:6px;font-size:14px"><b>Treatment plan objectives addressed</b>' + (info.addressed ? ' <span style="color:#555">(' + info.addressed + ' already on the note)</span>' : '') + info.objs.map(function (o) { return '<label style="display:block;margin-top:3px"><input type="checkbox" data-obj="' + r.clientId + ':' + o.id + '"' + (n.objs && n.objs[o.id] ? ' checked' : '') + '> ' + esc(o.text.slice(0, 220)) + '</label>'; }).join('') + '</div>' : '<div style="margin-top:6px;font-size:13px;color:#b45309">No treatment plan objectives to pick' + (info.addressed ? ' (' + info.addressed + ' already on the note)' : '. Tell the clinician if the treatment plan is missing.') + '</div>') +
@@ -2371,8 +2391,9 @@ var CA = (function () {
     }).join('');
     var ab = absent();
     if (ab.length) h += '<div style="margin-top:12px"><b>Not there</b> <span style="color:#555;font-size:13px">(their notes get the absence line and Participation N/A)</span><br>' + ab.map(function (r) { var info = (st.notes[r.clientId] || {}).info; return esc(r.short) + ' (' + esc(LBL[r.mark]) + (info && info.signed ? ', already signed' : info && wrongGroup(info, session()) ? ', its note ' + esc(wrongGroup(info, session())) + '. Not changed. Tell Mendy' : info && OURS.test(info.data) ? ', its group note becomes the absence line and its objectives come off' : info && strip(info.data) && !isAbs(info.data) ? ', has other text, not changed. Open it and check it' : '') + ')'; }).join(', ') + '</div>';
-    h += '<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" id="lsca-savenotes" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save all notes</button></div>' +
-      '<div style="margin-top:6px;font-size:13px;color:#555">Save all notes saves each note. It doesn\'t sign. The group\'s provider signs and locks the notes later.</div>';
+    h += msgNear() + '<div id="lsca-status2" style="margin-top:12px;padding:8px 10px;border-radius:8px;font-weight:700"></div>';
+    h += '<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" id="lsca-savenotes" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save now and go to step 3</button></div>' +
+      '<div style="margin-top:6px;font-size:13px;color:#555">Each box saves to LightningStep as soon as you click out of it. Nothing is signed: the group\'s provider signs and locks the notes later.</div>';
     return h;
   }
   function collect() {
@@ -2381,103 +2402,180 @@ var CA = (function () {
     if (v('lsca-topic') !== undefined) dr.topic = v('lsca-topic');
     if (v('lsca-summary') !== undefined) dr.summary = v('lsca-summary');
     if (v('lsca-group') !== undefined) dr.group = v('lsca-group');
-    var ok = $id('lsca-dayok'); if (ok) dr.dayok = ok.checked ? st.date : '';
     dr.lines = dr.lines || {};
     [].forEach.call(document.querySelectorAll('#lsca [data-line]'), function (t) { dr.lines[t.getAttribute('data-line')] = t.value; });
     saveDraft(dr); return dr;
   }
+
+  // ---------- 2.5.7: step 2 saves by itself ----------
+  // Like LightningStep's own screens: each box saves to LightningStep as soon as she clicks out of it (the change event),
+  // a picked participation or objective saves at once, and typing that stops for 20 seconds saves too. Closing the panel
+  // saves first, and leaving the page while something is waiting asks first. Saved, never signed. Added 9 Dec 2026 after
+  // the first real run: 30 notes stayed blank because nothing reached LightningStep until "Save all notes" was clicked.
+  var AS = { all: false, cids: {}, timer: null, running: null, again: false, lastOk: 0, err: '', wrote: {}, added: {}, done: 0, total: 0 };
+  function clock(t) { var d = new Date(t), h = d.getHours(), m = d.getMinutes(); return (h % 12 || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' AM' : ' PM'); }
+  function pending() { return !!(AS.timer || AS.running || AS.all || Object.keys(AS.cids).length); }
+  function statusHtml() { return '<div id="lsca-status" style="position:sticky;top:-16px;z-index:2;margin:10px -16px 0;padding:9px 16px;font-weight:700;font-size:15px;border-top:2px solid ' + COLOR + ';border-bottom:2px solid ' + COLOR + '"></div>'; }
+  function asStatus() {
+    var t, bg, col;
+    if (AS.running) { t = 'Saving to LightningStep' + (AS.total > 1 ? ' (' + AS.done + ' of ' + AS.total + ')' : '') + '... You can keep writing.'; bg = '#f1f5f9'; col = '#334155'; }
+    else if (AS.err) { t = '⚠ Not saved: ' + AS.err + ' Click Save now to try again.'; bg = '#fef2f2'; col = '#b91c1c'; }
+    else if (pending()) { t = 'Saving in a moment...'; bg = '#fffbeb'; col = '#92400e'; }
+    else if (AS.lastOk) { t = '✓ Saved to LightningStep at ' + clock(AS.lastOk) + '. Not signed: the clinician signs.'; bg = '#f0fdf4'; col = '#15803d'; }
+    else { t = 'Each box saves to LightningStep as soon as you click out of it. Not signed.'; bg = '#faf5ff'; col = '#6b21a8'; }
+    [].forEach.call(document.querySelectorAll('#lsca-status, #lsca-status2'), function (el) { el.style.background = bg; el.style.color = col; el.textContent = t; });
+  }
+  function queueSave(cid, wait) {
+    if (cid === 'all') AS.all = true; else AS.cids[cid] = true;
+    var d = draft(); d.dirty = true; saveDraft(d);
+    clearTimeout(AS.timer); AS.timer = setTimeout(function () { AS.timer = null; runSaves(); }, wait);
+    asStatus();
+  }
+  async function flush() { clearTimeout(AS.timer); AS.timer = null; if (AS.all || Object.keys(AS.cids).length || AS.running) await runSaves(); }
+  // The group's topic and overall summary live on the group itself; LightningStep copies them into each note.
+  async function saveSession(dr, s) {
+    var bad = [];
+    if (!st.sess || st.sess.id !== s.id) return bad;
+    var sets = [['topic', String(dr.topic || '').trim()], ['ognote', String(dr.summary || '').trim()]];
+    for (var k = 0; k < sets.length; k++) {
+      if (sets[k][0] === 'topic' && !sets[k][1]) continue;
+      if (sets[k][1] === (st.sess[sets[k][0]] || '').trim()) continue;
+      var u = await A.send('POST', '/groupsession/autoupdategrpsession', { doc_id: s.id, fieldname: sets[k][0], fieldval: sets[k][1] });
+      if (!u.ok) bad.push('The group\'s ' + (sets[k][0] === 'ognote' ? 'overall summary' : 'topic') + ' didn\'t save (' + u.status + ').');
+      else st.sess[sets[k][0]] = sets[k][1];
+    }
+    return bad;
+  }
+  // One note: a fresh read, the same form LightningStep's Save posts (never dss, so never signed), objectives, read back.
+  async function saveOne(x, dr, s) {
+    var bad = [];
+    var info = await readNote(x.r.noteId);
+    if (info.signed) return [x.r.short + ' was signed meanwhile. Not changed.'];
+    if (info.eie) return [];
+    var wg = wrongGroup(info, s); if (wg) return [x.r.short + '\'s note ' + wg + '. Not changed.'];
+    var f = info.form, fd = new FormData(f);
+    fd.delete('dss'); fd.delete('action');
+    fd.set('participation', x.part);
+    var topic = String(dr.topic || '').trim(); if (topic) fd.set('topic', topic);
+    fd.set('ognote', String(dr.summary || '').trim());
+    if (x.data !== null) fd.set('data', x.data);
+    fd.set('origin', location.origin + '/groupnote/' + x.r.noteId + '/edit');
+    var res = await fetch(f.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
+    if (!res.ok) return [x.r.short + ': LightningStep answered ' + res.status + '.'];
+    // Someone who wasn't there addressed no objectives: when the note becomes the absence line, any objectives left on it
+    // from an earlier "Here" come off (the note screen's remove button, GET /txplan/removeaddressed/<id>).
+    var dropObjs = x.r.mark !== 1 && x.data !== null;
+    if (dropObjs) {
+      var rm = [].map.call(info.doc.querySelectorAll('.btnremoveobj'), function (b) { return b.value; }).filter(Boolean);
+      for (var q = 0; q < rm.length; q++) {
+        var ro = await A.send('GET', '/txplan/removeaddressed/' + encodeURIComponent(rm[q]));
+        if (!ro.ok) bad.push(x.r.short + ': a treatment plan objective didn\'t come off (' + ro.status + ').');
+      }
+    }
+    var addedNow = [];
+    for (var j = 0; j < x.objs.length; j++) {
+      var key = x.r.noteId + ':' + x.objs[j];
+      if (AS.added[key]) continue; // already put on this note by this panel
+      var o = await A.send('POST', '/txplan/addaddressed', { note_id: x.r.noteId, objective_id: x.objs[j], modelname: 'groupnote', client_id: x.r.clientId });
+      if (!o.ok) bad.push(x.r.short + ': an objective didn\'t save (' + o.status + ').'); else { AS.added[key] = true; addedNow.push(x.objs[j]); }
+    }
+    var back = await readNote(x.r.noteId); // read back
+    var want = x.data === null ? info.data : x.data;
+    if (back.part !== x.part || strip(back.data) !== strip(want)) bad.push(x.r.short + ': the saved note doesn\'t match. Open it and check.');
+    else if (back.signed) bad.push(x.r.short + ': the note shows as signed. Tell Mendy.');
+    else if (dropObjs && back.addressed) bad.push(x.r.short + ': the note still lists ' + back.addressed + ' treatment plan objective(s). Open it and remove them.');
+    var n = st.notes[x.r.clientId];
+    if (n) { n.info = back; addedNow.forEach(function (id) { if (n.objs) delete n.objs[id]; }); }
+    var dd = draft(); if (dd.objs && dd.objs[x.r.clientId]) { addedNow.forEach(function (id) { delete dd.objs[x.r.clientId][id]; }); saveDraft(dd); }
+    // Objectives now on the note can't be picked twice.
+    addedNow.forEach(function (id) { var c = document.querySelector('#lsca [data-obj="' + x.r.clientId + ':' + id + '"]'); if (c) { c.checked = true; c.disabled = true; if (c.parentNode) c.parentNode.appendChild(document.createTextNode(' (saved on the note)')); } });
+    return bad;
+  }
+  // A present note is written once there's group text or she touched that patient; an absent note gets the absence line.
+  function touched(cid, dr) { return !!(String((dr.lines || {})[cid] || '').trim() || (dr.parts || {})[cid] || Object.keys((dr.objs || {})[cid] || {}).some(function (k) { return dr.objs[cid][k]; }) || (st.notes[cid] || {}).replace); }
+  function plan(dr, only) {
+    var out = [], group = String(dr.group || '').trim();
+    present().concat(absent()).forEach(function (r) {
+      if (only && !only[r.clientId]) return;
+      var n = st.notes[r.clientId] || {}, info = n.info;
+      if (!r.noteId || !info || info.signed || info.eie || wrongGroup(info, session())) return;
+      var has = strip(info.data).length > 0, abs = isAbs(info.data), ours = OURS.test(info.data);
+      if (r.mark === 1 && !group && !touched(r.clientId, dr)) return;
+      // Text this panel wrote for the other mark (absent line on someone here, group note on someone absent) is
+      // always replaced. Other text already there is kept unless the C.A. ticks Replace (only for someone here).
+      var replace = !has || abs || (r.mark === 1 ? (!!n.replace || ownShape(info)) : ours);
+      if (r.mark === 1 && !group && !ownShape(info)) replace = replace && false; // no group text yet: only participation and objectives
+      var data = replace ? noteText(r, dr) : null;
+      if (r.mark !== 1 && data !== null && strip(info.data) === strip(data) && info.part === 'N/A' && !info.addressed) return; // absence note already right
+      out.push({ r: r, info: info, data: data, part: r.mark === 1 ? n.part : 'N/A', objs: r.mark === 1 ? Object.keys(n.objs || {}).filter(function (k) { return n.objs[k]; }).map(Number) : [] });
+    });
+    return out;
+  }
+  async function runSaves() {
+    if (AS.running) { AS.again = true; return AS.running; }
+    AS.running = (async function () {
+      do {
+        AS.again = false;
+        var s = session(); if (!s) { AS.all = false; AS.cids = {}; break; }
+        var dr = collect(), only = AS.all ? null : AS.cids;
+        var allRun = AS.all; AS.all = false; AS.cids = {};
+        var group = String(dr.group || '').trim(); if (group) AS.wrote[strip(group)] = true;
+        var p = plan(dr, only), bad = [];
+        AS.err = ''; AS.done = 0; AS.total = p.length; asStatus();
+        if (allRun || !only) bad = bad.concat(await saveSession(dr, s));
+        for (var i = 0; i < p.length; i++) {
+          try { bad = bad.concat(await saveOne(p[i], dr, s)); } catch (e) { bad.push(p[i].r.short + ': ' + (e.message || e)); }
+          AS.done = i + 1; asStatus();
+        }
+        if (bad.length) AS.err = bad.join(' '); else AS.lastOk = Date.now();
+      } while (AS.again || AS.all || Object.keys(AS.cids).length);
+      if (!AS.err && !AS.timer) { var d = draft(); d.dirty = false; saveDraft(d); }
+    })();
+    try { await AS.running; } finally { AS.running = null; asStatus(); }
+  }
+  window.addEventListener('beforeunload', function (e) { if ($id('lsca') && st.step === 2 && (pending() || AS.err)) { e.preventDefault(); e.returnValue = ''; } });
+
   function wireNote() {
-    [].forEach.call(document.querySelectorAll('#lsca input[type=text],#lsca input:not([type]),#lsca textarea,#lsca-dayok'), function (el) { el.addEventListener('input', collect); el.addEventListener('change', collect); });
-    [].forEach.call(document.querySelectorAll('#lsca [data-part]'), function (s) { s.onchange = function () { (st.notes[Number(s.getAttribute('data-part'))] || {}).part = s.value; }; });
-    [].forEach.call(document.querySelectorAll('#lsca [data-replace]'), function (c) { c.onchange = function () { (st.notes[Number(c.getAttribute('data-replace'))] || {}).replace = c.checked; }; });
-    [].forEach.call(document.querySelectorAll('#lsca [data-obj]'), function (c) { c.onchange = function () { var p = c.getAttribute('data-obj').split(':'); var n = st.notes[Number(p[0])]; if (n) { n.objs = n.objs || {}; n.objs[p[1]] = c.checked; } }; });
+    // Typing keeps a copy in this tab; clicking out of a box saves it to LightningStep.
+    ['lsca-topic', 'lsca-summary', 'lsca-group'].forEach(function (id) {
+      var el = $id(id); if (!el) return;
+      el.addEventListener('input', function () { collect(); queueSave('all', 20000); });
+      el.addEventListener('change', function () { collect(); queueSave('all', 300); });
+    });
+    [].forEach.call(document.querySelectorAll('#lsca [data-line]'), function (t) {
+      var c = Number(t.getAttribute('data-line'));
+      t.addEventListener('input', function () { collect(); queueSave(c, 20000); });
+      t.addEventListener('change', function () { collect(); queueSave(c, 300); });
+    });
+    [].forEach.call(document.querySelectorAll('#lsca [data-part]'), function (s) { s.onchange = function () { var c = Number(s.getAttribute('data-part')); (st.notes[c] || {}).part = s.value; var d = draft(); d.parts = d.parts || {}; d.parts[c] = s.value; saveDraft(d); queueSave(c, 200); }; });
+    [].forEach.call(document.querySelectorAll('#lsca [data-replace]'), function (c) { c.onchange = function () { var cid = Number(c.getAttribute('data-replace')); (st.notes[cid] || {}).replace = c.checked; if (c.checked) queueSave(cid, 200); }; });
+    [].forEach.call(document.querySelectorAll('#lsca [data-obj]'), function (c) { c.onchange = function () { var p = c.getAttribute('data-obj').split(':'); var n = st.notes[Number(p[0])]; if (n) { n.objs = n.objs || {}; n.objs[p[1]] = c.checked; } var d = draft(); d.objs = d.objs || {}; d.objs[p[0]] = d.objs[p[0]] || {}; d.objs[p[0]][p[1]] = c.checked; saveDraft(d); if (c.checked) queueSave(Number(p[0]), 200); }; });
     var sv = $id('lsca-savenotes'); if (sv) sv.onclick = saveNotes;
+    asStatus();
   }
   function noteText(r, dr) {
     if (r.mark !== 1) return ABS_TEXT[r.mark] || '';
     var line = String((dr.lines || {})[r.clientId] || '').trim();
     return String(dr.group || '').trim() + '\n\n' + LINE + line;
   }
-  // Which notes this run changes, and what each gets.
-  function plan(dr) {
-    var out = [];
-    present().concat(absent()).forEach(function (r) {
-      var n = st.notes[r.clientId] || {}, info = n.info;
-      if (!r.noteId || !info || info.signed || info.eie || wrongGroup(info, session())) return;
-      var has = strip(info.data).length > 0, abs = isAbs(info.data), ours = OURS.test(info.data);
-      // Text this panel wrote for the other mark (absent line on someone here, group note on someone absent) is
-      // always replaced. Other text already there is kept unless the C.A. ticks Replace (only for someone here).
-      var replace = !has || abs || (r.mark === 1 ? (!!n.replace || ownShape(info)) : ours);
-      out.push({ r: r, info: info, data: replace ? noteText(r, dr) : null, part: r.mark === 1 ? n.part : 'N/A', objs: r.mark === 1 ? Object.keys(n.objs || {}).filter(function (k) { return n.objs[k]; }).map(Number) : [] });
-    });
-    return out;
-  }
+  // Save now: everything at once (the boxes also save by themselves). Then step 3.
   async function saveNotes() {
     if (st.busy) return;
     var dr = collect(), s = session(); if (!s) return;
-    var group = String(dr.group || '').trim(), probs = [];
-    if (dr.dayok !== st.date) probs.push('Tick "This is what happened in group on ' + A.usDate(st.date) + '".');
-    if (present().length && group.length < 40) probs.push('Write the group note (what the group did).');
+    var probs = [];
+    if (present().length && String(dr.group || '').trim().length < 40) probs.push('Write the group note (what the group did).');
     if (!String(dr.topic || '').trim()) probs.push('Fill in the topic.');
-    if (probs.length) { st.msg = '<span style="color:#b91c1c">Not saved yet: ' + esc(probs.join(' ')) + '</span>'; draw(); return; }
-    var p = plan(dr);
-    if (!p.length) { st.msg = 'Nothing to save: every note is signed or already done.'; draw(); return; }
-    var blank = p.filter(function (x) { return x.r.mark === 1 && x.data !== null && !String((dr.lines || {})[x.r.clientId] || '').trim(); });
-    if (!confirm('Save ' + p.length + (p.length === 1 ? ' note' : ' notes') + ' for ' + st.program + ', ' + A.usDate(st.date) + '? They are saved, not signed.' + (blank.length ? '\n\nNo individual line yet for: ' + blank.map(function (x) { return x.r.short; }).join(', ') + '. Save anyway?' : ''))) return;
-    st.busy = true; var bad = [];
+    if (probs.length) { st.msg = '<span style="color:#b91c1c">Not finished yet: ' + esc(probs.join(' ')) + ' What you wrote so far is saved.</span>'; queueSave('all', 0); await flush(); draw(); showNear(); return; }
+    st.busy = true;
     try {
-      // The overall summary and topic live on the group itself and LightningStep copies them into each note.
-      if (st.sess) {
-        var sets = [['topic', String(dr.topic || '').trim()], ['ognote', String(dr.summary || '').trim()]];
-        for (var k = 0; k < sets.length; k++) {
-          if (sets[k][1] === (st.sess[sets[k][0]] || '').trim()) continue;
-          var u = await A.send('POST', '/groupsession/autoupdategrpsession', { doc_id: s.id, fieldname: sets[k][0], fieldval: sets[k][1] });
-          if (!u.ok) bad.push('The group\'s ' + (sets[k][0] === 'ognote' ? 'overall summary' : 'topic') + ' didn\'t save (' + u.status + ').');
-        }
-      }
-      for (var i = 0; i < p.length; i++) {
-        var x = p[i];
-        st.msg = 'Saving ' + (i + 1) + ' of ' + p.length + ': ' + esc(x.r.short) + '...'; draw();
-        try {
-          var info = await readNote(x.r.noteId); // fresh copy right before the save
-          if (info.signed) { bad.push(x.r.short + ' was signed meanwhile. Not changed.'); continue; }
-          var wg = wrongGroup(info, s); if (wg) { bad.push(x.r.short + '\'s note ' + wg + '. Not changed.'); continue; }
-          var f = info.form, fd = new FormData(f);
-          fd.delete('dss'); fd.delete('action');
-          fd.set('participation', x.part); fd.set('topic', String(dr.topic || '').trim());
-          fd.set('ognote', String(dr.summary || '').trim());
-          if (x.data !== null) fd.set('data', x.data);
-          fd.set('origin', location.origin + '/groupnote/' + x.r.noteId + '/edit');
-          var res = await fetch(f.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
-          if (!res.ok) { bad.push(x.r.short + ': LightningStep answered ' + res.status + '.'); continue; }
-          // Someone who wasn't there addressed no objectives: when the note becomes the absence line, any objectives
-          // left on it from an earlier "Here" come off (the note screen's remove button, GET /txplan/removeaddressed/<id>).
-          var dropObjs = x.r.mark !== 1 && x.data !== null;
-          if (dropObjs) {
-            var rm = [].map.call(info.doc.querySelectorAll('.btnremoveobj'), function (b) { return b.value; }).filter(Boolean);
-            for (var q = 0; q < rm.length; q++) {
-              var ro = await A.send('GET', '/txplan/removeaddressed/' + encodeURIComponent(rm[q]));
-              if (!ro.ok) bad.push(x.r.short + ': a treatment plan objective didn\'t come off (' + ro.status + ').');
-            }
-          }
-          for (var j = 0; j < x.objs.length; j++) {
-            var o = await A.send('POST', '/txplan/addaddressed', { note_id: x.r.noteId, objective_id: x.objs[j], modelname: 'groupnote', client_id: x.r.clientId });
-            if (!o.ok) bad.push(x.r.short + ': an objective didn\'t save (' + o.status + ').');
-          }
-          var back = await readNote(x.r.noteId); // read back
-          var want = x.data === null ? info.data : x.data;
-          if (back.part !== x.part || strip(back.data) !== strip(want)) bad.push(x.r.short + ': the saved note doesn\'t match. Open it and check.');
-          else if (back.signed) bad.push(x.r.short + ': the note shows as signed. Tell Mendy.');
-          else if (dropObjs && back.addressed) bad.push(x.r.short + ': the note still lists ' + back.addressed + ' treatment plan objective(s). Open it and remove them.');
-          st.notes[x.r.clientId].info = back;
-          if (st.notes[x.r.clientId]) st.notes[x.r.clientId].objs = {};
-        } catch (e) { bad.push(x.r.short + ': ' + (e.message || e)); }
-      }
+      clearTimeout(AS.timer); AS.timer = null; AS.all = true;
+      await runSaves();
+      var blank = present().filter(function (r) { return !String((dr.lines || {})[r.clientId] || '').trim(); });
       st.sess = null; await loadNotes();
-      st.msg = bad.length ? '<span style="color:#b91c1c">' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">' + (p.length === 1 ? 'The note is' : 'All ' + p.length + ' notes are') + ' saved (not signed).</b> Next: individual notes.';
-      if (!bad.length) st.step = 3;
-      draw();
-    } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); }
+      st.msg = AS.err ? '<span style="color:#b91c1c">' + esc(AS.err) + '</span>' : '<b style="color:#15803d">All notes are saved (not signed).</b>' + (blank.length ? ' No individual line yet for: ' + esc(blank.map(function (r) { return r.short; }).join(', ')) + '.' : '') + ' Next: individual notes.';
+      if (!AS.err) st.step = 3;
+      draw(); if (AS.err) showNear(); else toTop();
+    } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); showNear(); }
     finally { st.busy = false; }
   }
 

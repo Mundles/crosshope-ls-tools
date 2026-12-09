@@ -8,7 +8,6 @@ def steps(pg):
     pg.click('#lsca-saveatt'); pg.wait_for_timeout(3500)
     pg.fill('#lsca-topic', 'TEST topic')
     pg.fill('#lsca-group', 'TEST group text. The group did a check-in and practiced one skill together.')
-    pg.check('#lsca-dayok')
     for c in ('1', '2', '3', '4'): pg.fill('#lsca [data-line="%s"]' % c, 'TEST line %s.' % c)
     pg.click('#lsca-savenotes'); pg.wait_for_timeout(4000)
     # Someone edits Bea's note by hand in LightningStep; Cal's note gets set up as PHP.
@@ -28,7 +27,6 @@ def steps(pg):
     print('already-written labels:', body.count('Already written'))
     pg.fill('#lsca-group', 'TEST group text, edited. The group did a check-in and practiced one skill together.')
     pg.fill('#lsca [data-line="2"]', 'TEST line 2, edited.')
-    pg.check('#lsca-dayok')
     pg.click('#lsca-savenotes'); pg.wait_for_timeout(4000)
     print('MSG:', pg.inner_text('#lsca-msg') if pg.query_selector('#lsca-msg') else '')
     for n in S['notes'].values(): print(' ', n['cid'], n.get('svc', '20'), repr(n['data'][:90]))

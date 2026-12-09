@@ -9,7 +9,7 @@ def steps(pg):
         pg.click('#lsca [data-ind="1"]')
     newp = np.value; newp.wait_for_load_state(); pg.wait_for_timeout(500)
     print('new tab url:', newp.url)
-    print('started key:', pg.evaluate("localStorage.getItem('lsca-ind|2026-12-08|1')"))
+    print('started key:', pg.evaluate("localStorage.getItem('lsca-ind|' + new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago'}).format(new Date()) + '|1')"))
     newp.close()
     # 2) Pop-up blocked: the note opens in this tab
     pg.evaluate("window.open = () => null")

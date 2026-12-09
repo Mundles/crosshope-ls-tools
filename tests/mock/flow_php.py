@@ -11,7 +11,6 @@ def steps(pg):
     pg.fill('#lsca-topic', 'TEST topic')
     pg.fill('#lsca-summary', 'TEST summary for the group.')
     pg.fill('#lsca-group', 'TEST group text. The group did a check-in and practiced one skill together.')
-    pg.check('#lsca-dayok')
     for c in ('2', '3', '4'): pg.fill('#lsca [data-line="%s"]' % c, 'TEST line %s.' % c)
     pg.check('#lsca [data-obj="4:321"]')
     pg.click('#lsca-savenotes'); pg.wait_for_timeout(4000)
