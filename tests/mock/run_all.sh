@@ -19,4 +19,22 @@ run MANY=1 PROG=PHP python3 run_mock.py flow_conflict
 run python3 run_mock.py flow_race
 run MANY=1 PROG=PHP python3 run_mock.py flow_restore
 run MANY=1 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_restore
+run python3 run_mock.py flow_rev_absent
+run python3 run_mock.py flow_rev_keepmine
+run python3 run_mock.py flow_rev_loadtheirs
+run python3 run_mock.py flow_rev_readback
+run python3 run_mock.py flow_rev_reopen
+run MODE=again python3 run_mock.py flow_rev_reopen
+run python3 run_mock.py flow_rev_rvsign
+run python3 run_mock.py flow_rev_sessfield
+run python3 run_mock.py flow_rev_session500
+run python3 run_mock.py flow_rev_staleerr
+run python3 run_mock.py flow_rev_step3
+run python3 run_mock.py flow_rev_toggle
+run python3 run_mock.py flow_rev_topic
+run python3 run_mock.py flow_rev_untouched
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev_reopen
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev_keepmine
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev_toggle
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev_readback
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi

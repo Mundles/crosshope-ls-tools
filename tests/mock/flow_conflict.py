@@ -52,7 +52,7 @@ def verify(S, errs):
     if R.get('cal_after') != 'Cal note changed by someone else.': bad.append('Cal overwritten without asking')
     if 'second version' not in R.get('demo_after', ''): bad.append('an untouched note did not get the new group text: %r' % R.get('demo_after'))
     if R.get('topic_after') != 'Topic someone else set': bad.append('topic overwritten without asking: %r' % R.get('topic_after'))
-    if 'NOT saved' not in R.get('status', ''): bad.append('status did not warn: %r' % R.get('status'))
+    if 'not saved' not in R.get('status', '').lower(): bad.append('status did not warn: %r' % R.get('status'))
     if not any('lsca-conf-2' in b and 'Connie Taute' in b and '9:42 AM' in b for b in R.get('boxes', [])): bad.append('no yellow box with who and when for Tess: %s' % R.get('boxes'))
     if 'second version' not in R.get('tess_keep', '') or 'TEST line for Tess.' not in R.get('tess_keep', ''): bad.append('Keep mine did not replace theirs: %r' % R.get('tess_keep'))
     if R.get('cal_note_after_load') != 'Cal note changed by someone else.': bad.append('Load their version changed the note')

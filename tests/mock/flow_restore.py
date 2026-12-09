@@ -69,7 +69,7 @@ def verify(S, errs):
     if R.get('cal_after') != R.get('cal_theirs'): bad.append('Cal overwritten after the reload: %r' % R.get('cal_after'))
     if not any('lsca-conf-4' in b and 'Connie Taute' in b for b in R.get('boxes', [])): bad.append('no yellow box for Cal: %s' % R.get('boxes'))
     if R.get('posts') != ['/groupnote/%d' % R.get('tess_nid')]: bad.append('wrong notes written after the reload (only Tess should be): %s' % R.get('posts'))
-    if 'NOT saved' not in R.get('status', ''): bad.append('status did not mention the yellow box: %r' % R.get('status'))
+    if 'not saved' not in R.get('status', '').lower(): bad.append('status did not mention the yellow box: %r' % R.get('status'))
     if R.get('posts2'): bad.append('a second reload wrote notes again with nothing to save: %s' % R.get('posts2'))
     if any(n['signed'] for n in S['notes'].values()): bad.append('a note was signed')
     return bad
