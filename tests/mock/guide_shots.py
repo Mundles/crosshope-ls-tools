@@ -25,11 +25,11 @@ def box(pg, sel):
     return [b['x'], b['y'], b['width'], b['height']]
 
 
-def shot(pg, name, clip_sel, marks):
+def shot(pg, name, clip_sel, marks, below=0):
     pg.wait_for_timeout(500)
     c = box(pg, clip_sel)
     pad = 90
-    clip = [max(0, c[0] - pad), max(0, c[1] - 20), c[2] + 2 * pad, c[3] + 40]
+    clip = [max(0, c[0] - pad), max(0, c[1] - 20), c[2] + 2 * pad, c[3] + 40 + below]  # below: room under a small box for its numbers
     pg.screenshot(path=OUT + name + '.png', clip=dict(zip(['x', 'y', 'width', 'height'], clip)))
     obs = pg.evaluate(OBS_JS, clip_sel)
     META[name] = {'clip': clip, 'marks': [[mk[0], box(pg, mk[1])] + list(mk[2:]) for mk in marks], 'obs': obs}
@@ -45,9 +45,14 @@ def ca_pictures(pg):
     # 1. Where the button is: the middle of the dark top bar
     ca = box(pg, '#lsca-btn')
     raw(pg, 'c01_ca_button', [0, 0, 1440, 120], [[1, ca]], '#ls-main-header input, #ls-main-header .hr span')
-    # 2. Attendance
+    # 2. No group yet today: Make today's group (2.5.11: the box stays open)
+    S['nosess'] = True
     pg.click('#lsca-btn'); pg.wait_for_timeout(700)
     pg.click('#lsca [data-prog="IOP"]'); pg.wait_for_timeout(1500)
+    shot(pg, 'c09_make', '#lsca', [[1, '#lsca-make']])
+    pg.click('#lsca-make'); pg.wait_for_timeout(4000)
+    shot(pg, 'c10_made', '#lsca', [[1, '#lsca-msg', 'right']])
+    # 3. Attendance
     pg.click('#lsca-who'); pg.wait_for_timeout(300)
     pg.click('#lsca [data-chip="3"]'); pg.wait_for_timeout(300)
     shot(pg, 'c02_attendance', '#lsca', [[1, ['#lsca-date', '#lsca [data-prog="IOP"]']], [2, '#lsca-all'], [3, '#lsca-who', 'top'], [4, '#lsca [data-chip="3"]'], [5, '#lsca-saveatt']])
@@ -66,6 +71,16 @@ def ca_pictures(pg):
     pg.evaluate("document.getElementById('lsca').scrollTop = 0")
     shot(pg, 'c03_groupnote', '#lsca', [[1, '#lsca-topic'], [2, '#lsca-summary'], [3, '#lsca-group'], [4, '#lsca-status', 'right'],
                                         [5, ['#lsca [data-part="2"]', '#lsca [data-part="2"] ~ a'], 'right'], [6, '#lsca [data-line="2"]'], [7, '#lsca [data-obj="2:311"]', 'left'], [8, '#lsca-savenotes']])
+    # 2.5.9: someone else changed a note while the box was open: the yellow box, nothing overwritten
+    for nid, n in S['notes'].items():
+        if n['cid'] == 2: n['data'] = n['data'].replace('Tess listened and shared one coping skill.', 'Tess shared two coping skills and asked for feedback.')
+    S['other_name'] = 'Connie Taute'
+    pg.fill('#lsca [data-line="2"]', 'Tess listened, shared one coping skill and named a trigger.')
+    pg.press('#lsca [data-line="2"]', 'Tab'); pg.wait_for_timeout(5000)
+    if pg.locator('#lsca-conf-2').count():
+        pg.locator('#lsca-conf-2').scroll_into_view_if_needed(); pg.wait_for_timeout(400)
+        shot(pg, 'c11_yellow', '#lsca-conf-2', [[1, '#lsca [data-conf-load="2"]'], [2, '#lsca [data-conf-keep="2"]']], below=150)
+        pg.click('#lsca [data-conf-keep="2"]'); pg.wait_for_timeout(4000)
     pg.click('#lsca-savenotes'); pg.wait_for_timeout(5000)
     # 4. Individual notes
     shot(pg, 'c04_individual', '#lsca', [[1, '#lsca [data-ind="1"]']])
