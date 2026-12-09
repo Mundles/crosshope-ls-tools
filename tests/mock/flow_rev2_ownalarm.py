@@ -45,4 +45,5 @@ def verify(S, errs):
         bad.append("BUG (false alarm): nobody else touched Tess's note; after one failed read-back and Check again, her own earlier save is blamed: %s" % R['boxes'])
     if 'third version' not in R.get('tess', ''):
         bad.append('BUG: her third version never saved: %r' % R.get('tess')[-50:])
+    if 'not saved' in R.get('status_after_again', '').lower(): bad.append('stale error after Check again: %r' % R.get('status_after_again'))  # review 3 #7
     return bad

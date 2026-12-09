@@ -46,4 +46,12 @@ run python3 run_mock.py flow_rev2_sessreadfail
 run python3 run_mock.py flow_rev2_signedvote
 run python3 run_mock.py flow_rev2_typeduringread
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev2_typeduringread
+run python3 run_mock.py flow_rev3_expiredsave
+run python3 run_mock.py flow_rev3_partialgroup
+run python3 run_mock.py flow_rev3_partown
+run python3 run_mock.py flow_rev3_sesserase
+run python3 run_mock.py flow_rev3_sessfalseerr
+run python3 run_mock.py flow_rev3_sessstale
+run python3 run_mock.py flow_rev3_unreadclear
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev3_sesserase
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi
