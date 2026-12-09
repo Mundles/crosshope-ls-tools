@@ -75,8 +75,9 @@ def session_html():
                  '%s</td></tr>') % (p['cid'], S['marks'][p['cid']], p['cid'], p['cid'], p['name'], p['cid'], p['inq'],
                                     ('<input type="hidden" id="note_id%d" name="note_id" value="%d">' % (p['cid'], nid)) if nid else '')
     return ('<html><head><meta name="csrf-token" content="mocktoken"></head><body><form id="groupsession_form">'
+            '<input type="hidden" name="groupsession_id" value="%d">'  # as on the live page (seen 9 Dec on 1663)
             '<input name="topic" value="%s"><textarea name="ognote">%s</textarea><input name="datedoc" value="%s"></form>'
-            '<table id="tblenroll">%s</table></body></html>') % (S['sess']['topic'], S['sess']['ognote'], TODAY, rows)
+            '<table id="tblenroll">%s</table></body></html>') % (SID, S['sess']['topic'], S['sess']['ognote'], TODAY, rows)
 
 def groupnote_html(nid):
     n = S['notes'][nid]
@@ -116,10 +117,15 @@ def handle(route, req):
                            for p in P if S['marks'][p['cid']] == 1]})
     if path == '/groupsession/listsupervisor':
         ds = prm.get('datestart', TODAY); de = prm.get('dateend', TODAY)
-        ok = ds <= TODAY <= de
+        ok = ds <= TODAY <= de and not (S.get('nosess') and not S.get('created'))  # 2.5.11: a day with no group yet
         return J({'groupsessions': [{'id': SID, 'location_id': 21, 'groupname': PROG + ' (Cross Hope by Restaura)', 'datedoc': TODAY + ' 00:00:00',
                                      'timestart': '10:30:00', 'timestop': '13:30:00', 'providername': 'Connie Taute'}] if ok else []})
     if path == '/groupsession/%d/edit' % SID: return H(session_html())
+    if re.match(r'^/groupsession/create/\d+$', path):  # 2.5.11: LightningStep makes today's group and answers with its page
+        S['created'] = S.get('created', 0) + 1
+        # (Live LightningStep redirects to /groupsession/<id>/edit; a redirect from a Playwright route makes fetch fail,
+        # so the practice copy answers with the group's page, which carries its groupsession_id.)
+        return H(session_html())
     if path == '/groupsession/markattendii':
         cid = int(prm['client_id']); t = int(prm['attendancetype_id'])
         S.setdefault('mark_calls', []).append((cid, t))

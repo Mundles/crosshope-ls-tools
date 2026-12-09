@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.10
+// @version      2.5.11
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -1942,7 +1942,7 @@ var GA = (function () {
     html += state.msg ? '<div id="lsga-msg" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9;position:sticky;top:-16px;z-index:3;border:2px solid #94a3b8;box-shadow:0 2px 6px rgba(0,0,0,.15);">' + state.msg + '</div>' : '';
     if (!s.length) {
       html += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + p + ' group is set up for ' + usDate(state.date) + '.' +
-        (today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It opens the new group with you as the provider and today\'s ' + p + ' patients on its list. Then click Group attendance again.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
+        (today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It makes the new group with you as the provider and today\'s ' + p + ' patients on its list. This window stays open.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
     } else if (s.length > 1) {
       // 2.4.2: two or more groups for one program and day. Marking is locked (7 Dec 2026: a second set of notes was made this way).
       html += '<div id="lsga-locked" style="margin-top:10px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>There are ' + s.length + ' ' + p + ' groups for ' + esc(usDate(state.date)) + '. Marking is locked.</b> Marking here would make a second note for the same patients. Tell Mendy which group stays.<ul style="margin:6px 0 0 18px;padding:0">' +
@@ -2049,6 +2049,15 @@ var GA = (function () {
     } catch (e) { state.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw(); }
     finally { state.running = false; }
   }
+  // 2.5.11: makes today's group without leaving the page. LightningStep's own address for it (the one its side menu
+  // opens) makes the group and answers with the new group's page; its address carries the new group's id.
+  async function createToday(p) {
+    var r = await fetch('/groupsession/create/' + ATT_PROGRAMS[p].groupdef, { credentials: 'same-origin' });
+    var m = String(r.url || '').match(/\/groupsession\/(\d+)\/edit/);
+    if (r.ok && !m) { var h = ''; try { h = await r.text(); } catch (e) {} m = h.match(/name="groupsession_id"[^>]*value="(\d+)"/) || h.match(/value="(\d+)"[^>]*name="groupsession_id"/); }
+    if (!r.ok || !m) throw new Error('LightningStep didn\'t show a new group (' + (r.ok ? 'no group page came back' : r.status) + '). Click Check again before trying again: it may have been made anyway.');
+    return Number(m[1]);
+  }
   async function makeToday() {
     if (state.running || state.date !== todayCT()) return;
     var p = state.program;
@@ -2058,8 +2067,12 @@ var GA = (function () {
       await reload();
       if ((state.sessions[p] || []).length) { state.msg = 'Today\'s ' + p + ' group is already there.'; draw(); return; }
       if (!confirm('Make today\'s ' + p + ' group? You will be its provider.')) return;
-      location.href = '/groupsession/create/' + ATT_PROGRAMS[p].groupdef;
-    } finally { state.running = false; }
+      state.msg = 'Making today\'s ' + p + ' group...'; draw();
+      try { await createToday(p); state.msg = '<b style="color:#15803d">Today\'s ' + p + ' group is made, with you as its provider.</b>'; }
+      catch (e1) { state.msg = '<span style="color:#b91c1c">' + esc(e1.message || e1) + '</span>'; }
+      await reload(); draw();
+    } catch (e) { state.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw(); }
+    finally { state.running = false; }
   }
 
   function open() {
@@ -2090,7 +2103,7 @@ var GA = (function () {
     refresh('');
   }
 
-  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
+  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, createToday: createToday, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
 })();
 
 // ---------- for C.A. (2.5.0, 8 Dec 2026) ----------
@@ -2136,6 +2149,12 @@ var CA = (function () {
   var st = { date: '', program: 'PHP', step: 1, busy: false, gen: 0, rows: [], sessions: { PHP: [], IOP: [] }, want: {}, notes: {}, sess: null, msg: '', who: false, absType: 2 };
   try { var sp = localStorage.getItem('lsca-program'); if (sp === 'PHP' || sp === 'IOP') st.program = sp; } catch (e) {}
 
+  // 2.5.11: the box remembers, for this tab, that it's open and where she is (day, group, step). If the page changes
+  // (a LightningStep link, a reload), it opens again in the same place. Closing it with × forgets that.
+  var PANEL_KEY = 'lsca-panel';
+  function rememberPanel() { try { sessionStorage.setItem(PANEL_KEY, JSON.stringify({ date: st.date, program: st.program, step: st.step, at: Date.now() })); } catch (e) {} }
+  function forgetPanel() { try { sessionStorage.removeItem(PANEL_KEY); } catch (e) {} }
+  function savedPanel() { try { var o = JSON.parse(sessionStorage.getItem(PANEL_KEY) || 'null'); if (o && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && (o.program === 'PHP' || o.program === 'IOP') && Date.now() - o.at < 12 * 3600 * 1000) return o; } catch (e) {} return null; }
   function draftKey() { return 'lsca-draft|' + st.date + '|' + st.program; }
   function draft() { try { return JSON.parse(sessionStorage.getItem(draftKey()) || '{}'); } catch (e) { return {}; } }
   function saveDraft(d) { try { sessionStorage.setItem(draftKey(), JSON.stringify(d)); } catch (e) {} }
@@ -2178,6 +2197,7 @@ var CA = (function () {
       // 2.5.7: closing saves first.
       if (st.step === 2) collect(); // 2.5.10: on any step, waiting saves go first and anything unsaved asks
       { if (pending()) { asStatus(); await flush(); } if ((AS.err || confCount()) && !confirm((confCount() ? confCount() + ' change(s) were not saved because someone else changed the same note. Use the yellow boxes first.' : 'Some notes didn\'t save:\n' + AS.err) + '\n\nClose anyway? What you typed stays in this Chrome tab until you close the tab.')) return; }
+      forgetPanel(); // 2.5.11: closed on purpose, so it doesn't reopen by itself
       b.remove();
     };
     $id('lsca-again').onclick = async function () {
@@ -2230,6 +2250,7 @@ var CA = (function () {
   function draw() {
     stepsBar();
     var body = $id('lsca-body'); if (!body) return;
+    rememberPanel(); // 2.5.11
     var h = head();
     var locked = !session();
     if (!locked) h += st.step === 1 ? attHtml() : st.step === 2 ? noteHtml() : indHtml();
@@ -2327,6 +2348,8 @@ var CA = (function () {
     } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); showNear(); }
     finally { st.busy = false; }
   }
+  // 2.5.11: the group is made in the background and this box stays open (it used to go to the new group's page,
+  // which closed the box and lost her place).
   async function makeToday() {
     if (st.busy || st.date !== A.todayCT()) return;
     st.busy = true;
@@ -2334,8 +2357,12 @@ var CA = (function () {
       await reload();
       if ((st.sessions[st.program] || []).length) { st.msg = 'Today\'s ' + st.program + ' group is already there.'; draw(); return; }
       if (!confirm('Make today\'s ' + st.program + ' group? You will be its provider.')) return;
-      location.href = '/groupsession/create/' + A.ATT_PROGRAMS[st.program].groupdef;
-    } finally { st.busy = false; }
+      st.msg = 'Making today\'s ' + st.program + ' group...'; draw();
+      try { await A.createToday(st.program); st.msg = '<b style="color:#15803d">Today\'s ' + st.program + ' group is made. Mark who was here below.</b>'; }
+      catch (e1) { st.msg = '<span style="color:#b91c1c">' + esc(e1.message || e1) + '</span>'; }
+      await reload(); draw();
+    } catch (e) { st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; draw(); }
+    finally { st.busy = false; }
   }
 
   // ---------- 2. group note ----------
@@ -2896,6 +2923,7 @@ var CA = (function () {
   }
   // Runs on every page: on an Individual Note the C.A. just started, sets the group's date and shows a banner.
   function pageHook() {
+    try { resume(); } catch (e0) {} // 2.5.11
     var m = location.pathname.match(/^\/prognote\/(\d+)\/edit/); if (!m) return;
     if (document.getElementById('lsca-bar')) return;
     var o; try { o = JSON.parse(localStorage.getItem('lsca-open') || 'null'); } catch (e) {}
@@ -2916,7 +2944,16 @@ var CA = (function () {
   function open() {
     var old = $id('lsca'); if (old) { var cx = $id('lsca-x'); if (cx) cx.click(); else if (!st.busy) old.remove(); return; } // 2.5.10
     st.date = A.todayCT(); st.step = 1; st.want = {}; st.notes = {}; st.sess = null; st.shown = null; st.msg = ''; st.who = false; AS.conf = {}; AS.err = ''; AS.lastOk = 0; // 2.5.10: a fresh status
+    var sp = savedPanel(); // 2.5.11: the box was open in this tab when the page changed: back to the same day, group and step
+    if (sp && sp.date <= A.todayCT()) { st.date = sp.date; st.program = sp.program; st.step = sp.step === 2 || sp.step === 3 ? sp.step : 1; }
     shell(); refresh('');
+  }
+  // 2.5.11: on page load, reopen the box if it was open in this tab. Not on sign-in pages, and not over a page where
+  // something is being written (an edit or create page): there the "for C.A." button brings her back to her place.
+  function resume() {
+    if (!savedPanel() || $id('lsca')) return;
+    if (!document.querySelector('meta[name="csrf-token"]') || /^\/(auth|login|password|logout|session)/i.test(location.pathname) || /\/(edit|create)(\/|$)/i.test(location.pathname)) return;
+    setTimeout(function () { if (!$id('lsca') && savedPanel()) open(); }, 1500);
   }
   return { open: open, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
 })();
