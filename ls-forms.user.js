@@ -2186,8 +2186,11 @@ var CA = (function () {
       if (confCount() && !confirm('Check again loads the other person\'s version for: ' + Object.keys(AS.conf).map(function (k) { return AS.conf[k].what; }).join(', ') + '.\nWhat you wrote there goes away.\n\nCheck again?')) return;
       Object.keys(AS.conf).forEach(theirs); refresh('');
     };
-    $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); AS.conf = {}; st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
-    [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = async function () { if (st.busy) return; await flush(); AS.conf = {}; st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
+    // 2.5.10: switching day or program asks first when a yellow box is open, and starts the status fresh.
+    var leaveOk = function () { return !confCount() || confirm('Not saved because someone else changed it: ' + Object.keys(AS.conf).map(function (k) { return AS.conf[k].what; }).join(', ') + '.\nYour writing for those stays in this tab for this day, unsaved.\n\nSwitch anyway?'); };
+    var freshStatus = function () { AS.conf = {}; AS.err = ''; AS.lastOk = 0; };
+    $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); if (!leaveOk()) { el.value = st.date; return; } freshStatus(); st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
+    [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = async function () { if (st.busy) return; await flush(); if (!leaveOk()) return; freshStatus(); st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
   }
   function stepsBar() {
     var el = $id('lsca-steps'); if (!el) return;
@@ -2366,8 +2369,8 @@ var CA = (function () {
         if (sr.ok && sf) {
           var fresh = { id: s.id, topic: (sf.querySelector('[name=topic]') || {}).value || '', ognote: (sf.querySelector('[name=ognote]') || {}).value || '' };
           var sb = kept.sbase && kept.sbase.id === s.id ? kept.sbase : null;
-          var sChanged = !!sb && (strip(sb.topic) !== strip(fresh.topic) || strip(sb.ognote) !== strip(fresh.ognote));
-          if (sChanged && dirty) st.sess = { id: s.id, topic: sb.topic, ognote: sb.ognote };
+          var sChanged = !!sb && (norm(sb.topic) !== norm(fresh.topic) || norm(sb.ognote) !== norm(fresh.ognote));
+          if (sChanged && (dirty || !!draft().dirty || pending())) st.sess = { id: s.id, topic: sb.topic, ognote: sb.ognote };
           else {
             st.sess = fresh;
             var d0 = draft(); d0.sbase = { id: s.id, topic: fresh.topic, ognote: fresh.ognote };
@@ -2384,10 +2387,15 @@ var CA = (function () {
       try {
         var info = await readNote(need[i].noteId); if (gen !== st.gen) return;
         n.info = info; n.readErr = '';
-        var kb = (kept.base || {})[cid], changed = !!kb && (strip(kb.d) !== strip(info.data) || String(kb.p || '') !== String(info.part || ''));
-        if (changed && dirty) n.seen = { data: kb.d, part: kb.p };
+        var kb = (kept.base || {})[cid]; if (kb && kb.id !== need[i].noteId) kb = null; // 2.5.10: a replaced note starts fresh
+        var changed = !!kb && (norm(kb.d) !== norm(info.data) || String(kb.p || '') !== String(info.part || ''));
+        // Her own save that the panel couldn't confirm (or a reload mid-save) is not "someone else": the note already says
+        // what her boxes would write.
+        if (changed && need[i].mark === 1 && norm(info.data) === norm(noteText(need[i], draft()))) changed = false;
+        var waiting = dirty || !!draft().dirty || pending(); // 2.5.10: also typing that started while the notes were being read
+        if (changed && waiting) n.seen = { data: kb.d, part: kb.p };
         else {
-          n.seen = null; nb[cid] = { d: info.data, p: info.part };
+          n.seen = null; nb[cid] = { d: info.data, p: info.part, id: need[i].noteId };
           if (changed && need[i].mark === 1) { // someone else changed it while nothing of hers was waiting: show theirs
             var sp = splitOurs(info.data), da = draft(); da.lines = da.lines || {}; da.lines[cid] = sp ? sp.line : '';
             if (da.parts) delete da.parts[cid]; saveDraft(da); n.part = info.part || n.part; n.replace = false; adopted = true;
@@ -2399,7 +2407,7 @@ var CA = (function () {
       } catch (e) { n.info = null; n.readErr = e.message || String(e); }
     }
     setBase(nb);
-    prefill(!dirty);
+    prefill(!draft().dirty && !pending()); // 2.5.10: decided now, after the read (she may have typed meanwhile)
     st.msg = adopted ? '<span style="color:#b45309">Someone changed some of these notes since this panel last saved them. The boxes now show what the notes say.</span>' : ''; draw();
     // 2.5.7: someone marked absent gets the absence line without a click.
     var ac = {}; absent().forEach(function (r) { ac[r.clientId] = true; });
@@ -2413,15 +2421,23 @@ var CA = (function () {
     var list = present().concat(absent());
     for (var i = 0; i < list.length; i++) {
       var r = list[i], n = st.notes[r.clientId]; if (!r.noteId || !n || n.info) continue;
-      try { n.info = await readNote(r.noteId); n.readErr = ''; var m = {}; m[r.clientId] = { d: n.info.data, p: n.info.part }; setBase(m); } catch (e) { n.readErr = e.message || String(e); }
+      try {
+        n.info = await readNote(r.noteId); n.readErr = '';
+        var kb = (draft().base || {})[r.clientId]; if (kb && kb.id !== r.noteId) kb = null;
+        var differs = kb && (norm(kb.d) !== norm(n.info.data) || String(kb.p || '') !== String(n.info.part || ''));
+        if (differs && norm(n.info.data) === norm(noteText(r, draft()))) differs = false; // her own save
+        if (differs) { if (!n.seen) n.seen = { data: kb.d, part: kb.p }; } // someone else's change: the save shows the yellow box
+        else { n.seen = null; var m = {}; m[r.clientId] = { d: n.info.data, p: n.info.part, id: r.noteId }; setBase(m); }
+      } catch (e) { n.readErr = e.message || String(e); }
     }
   }
   // 2.5.10: after a reload, whatever she wrote that didn't reach LightningStep yet is saved now, without a click.
   // Only notes whose boxes differ from what's stored are written (no needless saves in LightningStep's history).
   function resumeSaves() {
     var dr = draft(), s = st.sess;
-    var sessDiff = !!(s && ((String(dr.topic || '').trim() && strip(dr.topic) !== strip(s.topic)) || (dr.summary !== undefined && strip(dr.summary) !== strip(s.ognote))));
-    var p = plan(dr, null).filter(function (x) { return (x.data !== null && strip(x.data) !== strip(x.info.data)) || x.part !== x.info.part || x.objs.length; });
+    var sessDiff = !s || ((String(dr.topic || '').trim() && norm(dr.topic) !== norm(s.topic)) || (dr.summary !== undefined && norm(dr.summary) !== norm(s.ognote)));
+    var all = plan(dr, null), p = all.filter(function (x) { return (x.data !== null && norm(x.data) !== norm(x.info.data)) || x.part !== x.info.part || x.objs.length; });
+    all.forEach(function (x) { if (p.indexOf(x) < 0) { var n0 = st.notes[x.r.clientId]; if (n0) n0.seen = null; var m0 = {}; m0[x.r.clientId] = { d: x.info.data, p: x.info.part, id: x.r.noteId }; setBase(m0); } });
     if (sessDiff) { queueSave('all', 800); return; }
     if (p.length) { p.forEach(function (x) { queueSave(x.r.clientId, 800); }); return; }
     if (!confCount()) { var d = draft(); d.dirty = false; saveDraft(d); } // nothing left to save
@@ -2431,11 +2447,15 @@ var CA = (function () {
   // from the boxes, so what the C.A. sees is what gets saved. Notes with other text are shown, and kept unless replaced.
   function prefill(settled) {
     var dr = draft(), count = {}, raw = {}, best = '', bestN = 0, changed = false;
+    var hers = strip(dr.group), carried = false;
     present().forEach(function (r) {
       var info = (st.notes[r.clientId] || {}).info, sp = info && splitOurs(info.data); if (!sp || !sp.group) return;
+      if (info.signed || info.eie || wrongGroup(info, session())) return; // 2.5.10: signed or retired notes don't vote
       var k = strip(sp.group); count[k] = (count[k] || 0) + 1; raw[k] = raw[k] || sp.group;
+      if (k === hers) carried = true;
       if (count[k] > bestN) { bestN = count[k]; best = k; }
     });
+    if (carried && hers) best = hers; // her group text is still on a note she can edit: it stays
     st.baseGroup = best;
     // 2.5.10: with nothing of hers waiting (settled), the group text the notes carry now wins over an older draft.
     if (best && (!String(dr.group || '').trim() || (settled && strip(dr.group) !== best))) { dr.group = raw[best]; changed = true; }
@@ -2506,11 +2526,16 @@ var CA = (function () {
   // or LightningStep's note screen), nothing is written for that note: a yellow box says who and when, with
   // "Load their version" and "Keep mine". Nothing is overwritten without that click.
   function confCount() { return Object.keys(AS.conf).length; }
-  function changedSince(seen, now) { if (!seen || !now) return false; return strip(seen.data) !== strip(now.data) || String(seen.part || '') !== String(now.part || ''); }
+  // 2.5.10: "same text?" compares the real text (only line endings and the ends are evened out). strip() is for showing and
+  // grouping only: it drops anything between < and > and folds spaces, so "<5 hours" and "<3 hours" would look the same.
+  function norm(t) { return String(t == null ? '' : t).replace(/\r\n?/g, '\n').trim(); }
+  function changedSince(seen, now) { if (!seen || !now) return false; return norm(seen.data) !== norm(now.data) || String(seen.part || '') !== String(now.part || ''); }
   // 2.5.10: the newest history row that changed a field that matters (opening a group's page in a tab writes its own
   // Start/Stop rows, per tenant-findings, and those must not name the wrong person).
   var NOTE_FIELDS = /\b(Data|Participation|Topic|Overall Group Note)\b[^<]*updated/i;
-  function auditRow(j, re) { var rows = (j && (j.data || j)) || []; if (!Array.isArray(rows)) return null; for (var i = 0; i < rows.length; i++) { if (re.test(String(rows[i].description || '').replace(/<[^>]+>/g, ' '))) return rows[i]; } return null; }
+  // Labels Data, Participation, Topic and Overall Group Note were seen live on note 6359's history (9 Dec 2026). If none
+  // match, the newest row that isn't an open/close or status row is used.
+  function auditRow(j, re) { var rows = (j && (j.data || j)) || []; if (!Array.isArray(rows)) return null; var i, t; for (i = 0; i < rows.length; i++) { if (re.test(String(rows[i].description || '').replace(/<[^>]+>/g, ' '))) return rows[i]; } for (i = 0; i < rows.length; i++) { t = String(rows[i].description || '').replace(/<[^>]+>/g, ' '); if (!/\b(Start Time|Stop Time|Status|DSS)\b/i.test(t)) return rows[i]; } return null; }
   async function lastChange(model, id) {
     try {
       var r = await fetch('/activity/datatable/' + model + '/' + id, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
@@ -2547,8 +2572,8 @@ var CA = (function () {
     var dr = draft();
     if (key === 'session') { var s0 = session(); st.sess = st.sess || { id: s0 ? s0.id : 0 }; dr.topic = c.now.topic; dr.summary = c.now.ognote; st.sess.topic = c.now.topic; st.sess.ognote = c.now.ognote; dr.sbase = { id: st.sess.id, topic: c.now.topic, ognote: c.now.ognote }; }
     else {
-      var n = st.notes[key]; if (n) { n.info = c.now; n.seen = null; n.part = c.now.part || n.part; }
-      dr.base = dr.base || {}; dr.base[key] = { d: c.now.data, p: c.now.part };
+      var n = st.notes[key]; if (n) { n.info = c.now; n.seen = null; n.replace = false; n.part = c.now.part || n.part; } // 2.5.10: Load theirs also un-ticks Replace
+      dr.base = dr.base || {}; dr.base[key] = { d: c.now.data, p: c.now.part, id: c.now.id };
       var sp = splitOurs(c.now.data); dr.lines = dr.lines || {}; dr.lines[key] = sp ? sp.line : ''; if (dr.parts) delete dr.parts[key];
       // 2.5.10: their group paragraph counts as the panel's own only if it is the group text she has or the notes share.
       if (sp && sp.group && (strip(sp.group) === strip(dr.group) || strip(sp.group) === st.baseGroup)) AS.wrote[strip(sp.group)] = true;
@@ -2589,7 +2614,9 @@ var CA = (function () {
     else if (pending()) { t = 'Saving in a moment...'; bg = '#fffbeb'; col = '#92400e'; }
     else if (AS.lastOk) { t = '✓ Saved to LightningStep at ' + clock(AS.lastOk) + '. Not signed: the clinician signs.'; bg = '#f0fdf4'; col = '#15803d'; }
     else { t = 'Each box saves to LightningStep as soon as you click out of it. Not signed.'; bg = '#faf5ff'; col = '#6b21a8'; }
-    var quiet = st.step !== 2 && !nc && !AS.running && !AS.err && !pending(); // 2.5.10: shown on every step when it matters
+    var waitingDraft = st.step !== 2 && !nc && !AS.running && !AS.err && !pending() && !!draft().dirty;
+    if (waitingDraft) { t = '⚠ Some writing isn\'t saved yet. Open step 2 (Group note): it saves by itself there.'; bg = '#fffbeb'; col = '#92400e'; }
+    var quiet = st.step !== 2 && !nc && !AS.running && !AS.err && !pending() && !waitingDraft; // 2.5.10: shown on every step when it matters
     [].forEach.call(document.querySelectorAll('#lsca-status, #lsca-status2'), function (el) { el.style.background = bg; el.style.color = col; el.textContent = t; el.style.display = quiet ? 'none' : ''; });
   }
   function queueSave(cid, wait) {
@@ -2604,12 +2631,10 @@ var CA = (function () {
   // into her box); a field both changed differently gets the yellow box. A group page that can't be read saves nothing.
   // Puts their value in her box, unless she has typed something else there since (old: what the box held before).
   function setBox(id, v, old) { var el = $id(id); if (el && (document.activeElement !== el || strip(el.value) === strip(old))) el.value = v; }
+  // 2.5.10 (review 2): runs before every save run, so each note gets the group's current topic and summary, and a group
+  // page that couldn't be read when the panel opened is read now (before, the topic then never saved, silently).
   async function saveSession(dr, s) {
     var bad = [];
-    if (!st.sess || st.sess.id !== s.id) return bad;
-    var want = { topic: String(dr.topic || '').trim(), ognote: String(dr.summary || '').trim() };
-    var mineT = !!want.topic && strip(want.topic) !== strip(st.sess.topic), mineO = strip(want.ognote) !== strip(st.sess.ognote);
-    if (!mineT && !mineO) return bad;
     var now;
     try {
       var sr = await fetch('/groupsession/' + s.id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
@@ -2617,8 +2642,11 @@ var CA = (function () {
       if (!sr.ok || !sf) throw new Error(sr.ok ? 'no group on the page' : String(sr.status));
       now = { topic: ((sf.querySelector('[name=topic]') || {}).value || '').trim(), ognote: ((sf.querySelector('[name=ognote]') || {}).value || '').trim() };
     } catch (e0) { return ['The group\'s topic and summary couldn\'t be read (' + (e0.message || e0) + '), so they weren\'t saved.']; }
-    var theirT = strip(now.topic) !== strip(st.sess.topic), theirO = strip(now.ognote) !== strip(st.sess.ognote);
-    var clashT = mineT && theirT && strip(now.topic) !== strip(want.topic), clashO = mineO && theirO && strip(now.ognote) !== strip(want.ognote);
+    if (!st.sess || st.sess.id !== s.id) { st.sess = { id: s.id, topic: now.topic, ognote: now.ognote }; var d00 = draft(); d00.sbase = { id: s.id, topic: now.topic, ognote: now.ognote }; saveDraft(d00); }
+    var want = { topic: String(dr.topic || '').trim(), ognote: String(dr.summary || '').trim() };
+    var mineT = !!want.topic && norm(want.topic) !== norm(st.sess.topic), mineO = norm(want.ognote) !== norm(st.sess.ognote);
+    var theirT = norm(now.topic) !== norm(st.sess.topic), theirO = norm(now.ognote) !== norm(st.sess.ognote);
+    var clashT = mineT && theirT && norm(now.topic) !== norm(want.topic), clashO = mineO && theirO && norm(now.ognote) !== norm(want.ognote);
     if (clashT || clashO) {
       AS.conf.session = { what: 'The group\'s ' + (clashT && clashO ? 'topic and overall summary' : clashT ? 'topic' : 'overall summary'), who: await lastChange('groupsessions', s.id), now: now, mine: { topic: mineT, ognote: mineO } };
       showConf('session'); return bad;
@@ -2629,7 +2657,7 @@ var CA = (function () {
     saveDraft(d1);
     var sets = []; if (mineT) sets.push(['topic', want.topic]); if (mineO) sets.push(['ognote', want.ognote]);
     for (var k = 0; k < sets.length; k++) {
-      if (strip(sets[k][1]) === strip(now[sets[k][0]])) { st.sess[sets[k][0]] = sets[k][1]; continue; } // already says it
+      if (norm(sets[k][1]) === norm(now[sets[k][0]])) { st.sess[sets[k][0]] = sets[k][1]; continue; } // already says it
       var u = await A.send('POST', '/groupsession/autoupdategrpsession', { doc_id: s.id, fieldname: sets[k][0], fieldval: sets[k][1] });
       if (!u.ok) bad.push('The group\'s ' + (sets[k][0] === 'ognote' ? 'overall summary' : 'topic') + ' didn\'t save (' + u.status + ').');
       else st.sess[sets[k][0]] = sets[k][1];
@@ -2652,14 +2680,14 @@ var CA = (function () {
     var dropObjs = x.r.mark !== 1 && x.data !== null;
     var want = x.data === null ? info.data : x.data;
     // 2.5.10: the note already says what she wants: nothing is written (no false alarm, no needless save).
-    var same = strip(want) === strip(info.data) && x.part === info.part && !newObjs.length && !(dropObjs && info.addressed) &&
-      (keepTopic || ((!topic || strip(topic) === strip(info.topic)) && strip(summary) === strip(info.og)));
-    if (same) { if (n) { n.info = info; n.seen = null; } var nb0 = {}; nb0[cid] = { d: info.data, p: info.part }; setBase(nb0); return []; }
+    var same = norm(want) === norm(info.data) && x.part === info.part && !newObjs.length && !(dropObjs && info.addressed) &&
+      (keepTopic || ((!topic || norm(topic) === norm(info.topic)) && norm(summary) === norm(info.og)));
+    if (same) { if (n) { n.info = info; n.seen = null; } var nb0 = {}; nb0[cid] = { d: info.data, p: info.part, id: x.r.noteId }; setBase(nb0); return []; }
     var seen = x.seen || x.info;
     // (A note's topic is LightningStep's copy of the group's topic, so it isn't compared: the group's own topic is.)
     if (changedSince(seen, info)) { // 2.5.9: changed by someone else since this panel last read or saved it (2.5.10: or since before a reload)
       AS.conf[cid] = { what: x.r.short + '\'s note', who: await lastChange('groupnotes', x.r.noteId), now: info,
-        mine: { text: x.data !== null && strip(x.data) !== strip(seen.data), part: x.part !== seen.part } };
+        mine: { text: x.data !== null && norm(x.data) !== norm(seen.data), part: x.part !== seen.part } };
       showConf(String(cid)); return [];
     }
     var wg = wrongGroup(info, s); if (wg) return [x.r.short + '\'s note ' + wg + '. Not changed.'];
@@ -2688,13 +2716,13 @@ var CA = (function () {
     }
     var back;
     try { back = await readNote(x.r.noteId); } // read back
-    catch (eb) { if (n) { n.info = null; n.seen = null; n.readErr = ''; } bad.push(x.r.short + ': saved, but LightningStep didn\'t show it again to check. Click Check again.'); return bad; } // 2.5.10: read again before the next save
+    catch (eb) { if (n) { n.info = null; n.seen = { data: want, part: x.part }; n.readErr = ''; } var nbf = {}; nbf[cid] = { d: want, p: x.part, id: x.r.noteId }; setBase(nbf); bad.push(x.r.short + ': saved, but LightningStep didn\'t show it again to check. Click Check again.'); return bad; } // 2.5.10: read again before the next save
     if (back.part !== x.part || strip(back.data) !== strip(want)) bad.push(x.r.short + ': the saved note doesn\'t match. Open it and check.');
     else if (back.signed) bad.push(x.r.short + ': the note shows as signed. Tell Mendy.');
     else if (dropObjs && back.addressed) bad.push(x.r.short + ': the note still lists ' + back.addressed + ' treatment plan objective(s). Open it and remove them.');
     if (!n) n = st.notes[x.r.clientId];
     if (n) { n.info = back; n.seen = null; addedNow.forEach(function (id) { if (n.objs) delete n.objs[id]; }); }
-    var nbk = {}; nbk[x.r.clientId] = { d: back.data, p: back.part }; setBase(nbk);
+    var nbk = {}; nbk[x.r.clientId] = { d: back.data, p: back.part, id: x.r.noteId }; setBase(nbk);
     var dd = draft(); if (dd.objs && dd.objs[x.r.clientId]) { addedNow.forEach(function (id) { delete dd.objs[x.r.clientId][id]; }); saveDraft(dd); }
     // Objectives now on the note can't be picked twice.
     addedNow.forEach(function (id) { var c = document.querySelector('#lsca [data-obj="' + x.r.clientId + ':' + id + '"]'); if (c) { c.checked = true; c.disabled = true; if (c.parentNode) c.parentNode.appendChild(document.createTextNode(' (saved on the note)')); } });
@@ -2733,7 +2761,7 @@ var CA = (function () {
         var group = String(dr.group || '').trim(); if (group) AS.wrote[strip(group)] = true;
         var p = plan(dr, only), bad = [];
         AS.err = ''; AS.done = 0; AS.total = p.length; asStatus();
-        if (allRun || !only) bad = bad.concat(await saveSession(dr, s));
+        if (allRun || !only || p.length) bad = bad.concat(await saveSession(dr, s)); // 2.5.10: every run that writes notes
         for (var i = 0; i < p.length; i++) {
           try { bad = bad.concat(await saveOne(p[i], dr, s)); } catch (e) { bad.push(p[i].r.short + ': ' + (e.message || e)); }
           AS.done = i + 1; asStatus();
@@ -2744,7 +2772,7 @@ var CA = (function () {
     })();
     try { await AS.running; } finally { AS.running = null; asStatus(); }
   }
-  window.addEventListener('beforeunload', function (e) { if ($id('lsca') && (pending() || AS.err || confCount())) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', function (e) { if ($id('lsca') && (pending() || AS.err || confCount() || (st.date && draft().dirty))) { e.preventDefault(); e.returnValue = ''; } });
 
   function wireNote() {
     // Typing keeps a copy in this tab; clicking out of a box saves it to LightningStep.
@@ -2849,7 +2877,7 @@ var CA = (function () {
 
   function open() {
     var old = $id('lsca'); if (old) { var cx = $id('lsca-x'); if (cx) cx.click(); else if (!st.busy) old.remove(); return; } // 2.5.10
-    st.date = A.todayCT(); st.step = 1; st.want = {}; st.notes = {}; st.sess = null; st.msg = ''; st.who = false; AS.conf = {};
+    st.date = A.todayCT(); st.step = 1; st.want = {}; st.notes = {}; st.sess = null; st.msg = ''; st.who = false; AS.conf = {}; AS.err = ''; AS.lastOk = 0; // 2.5.10: a fresh status
     shell(); refresh('');
   }
   return { open: open, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
@@ -3065,7 +3093,7 @@ var RV = (function () {
     var ov = $id('lsrv-ovr'); if (ov) ov.onchange = function () { st.override = ov.checked; drawReview(); };
     $id('lsrv-skip').onclick = function () { if (st.busy) return; st.done.skipped.push(n); advance(); };
     $id('lsrv-reload').onclick = function () { if (!st.busy) reread(n); };
-    $id('lsrv-sign').onclick = async function () { if (!st.busy && !blockReason(n)) { try { await recentCheck(n); } catch (e) {} if (n.recent && !confirm('This note was changed ' + n.recent.ago + ' minute(s) ago. The C.A. may still be writing it.\n\nSign it anyway?')) return; sign(n); } };
+    $id('lsrv-sign').onclick = async function () { if (!st.busy && !blockReason(n)) { st.busy = true; try { await recentCheck(n); } catch (e) {} st.busy = false; if (st.notes[st.i] !== n || st.view !== 'review') return; if (n.recent && !confirm('This note was changed ' + n.recent.ago + ' minute(s) ago. The C.A. may still be writing it.\n\nSign it anyway?')) return; sign(n); } };
     recentCheck(n);
   }
   function advance() { st.i++; st.override = false; st.msg = ''; nextReadable(); draw(); }

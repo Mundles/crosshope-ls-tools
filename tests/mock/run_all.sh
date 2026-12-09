@@ -37,4 +37,13 @@ run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev_reopen
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev_keepmine
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev_toggle
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev_readback
+run python3 run_mock.py flow_rev2_ltgt
+run python3 run_mock.py flow_rev2_ownalarm
+run python3 run_mock.py flow_rev2_refillover
+run python3 run_mock.py flow_rev2_replaceload
+run python3 run_mock.py flow_rev2_rvdouble
+run python3 run_mock.py flow_rev2_sessreadfail
+run python3 run_mock.py flow_rev2_signedvote
+run python3 run_mock.py flow_rev2_typeduringread
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev2_typeduringread
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi
