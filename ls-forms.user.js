@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.12
+// @version      2.5.13
 // @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -1117,18 +1117,25 @@ var LC = (function () {
     jq('#approvalReason').val(reason).trigger('input').trigger('change');
     okBtn.click();
     // SweetAlert: type CONFIRM
+    // 2.5.13: seen live 9 Dec 2026 (Office Tools 0.5.0 test, admission 355): the box to type CONFIRM in is
+    // LightningStep's own #finalConfirm inside the pop-up; the pop-up's standard .swal2-input is there but hidden.
+    // Before this fix the tool waited for .swal2-input, never typed CONFIRM, and nothing was saved.
+    var typed = false;
     for (var k3 = 0; k3 < 30; k3++) {
       await sleep(400);
       if (gone()) return 'left';
-      var inp = one('.swal2-input');
-      if (inp && shown(inp)) {
-        inp.value = 'CONFIRM'; inp.dispatchEvent(new w.Event('input', { bubbles: true })); await sleep(300);
+      var inp = [one('#finalConfirm'), one('.swal2-input')].concat(all('.swal2-popup input[type="text"]')).filter(function (x) { return x && shown(x); })[0];
+      if (inp) {
+        inp.value = 'CONFIRM';
+        ['input', 'keyup', 'change'].forEach(function (ev) { inp.dispatchEvent(new w.Event(ev, { bubbles: true })); });
+        await sleep(300);
         if (gone()) return 'left';
         var sure = one('.swal2-confirm');
         if (!sure) throw new Error('The CONFIRM box closed before it could be confirmed.');
-        sure.click(); break;
+        sure.click(); typed = true; break;
       }
     }
+    if (!typed && !gone()) throw new Error('The box to type CONFIRM in didn\'t show.');
     for (var k4 = 0; k4 < 60; k4++) { await sleep(500); if (gone()) return 'left'; }
     // Still on the same page. The save may have gone through all the same: the admissions list will tell.
     return 'unsure';
