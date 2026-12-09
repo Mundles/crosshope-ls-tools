@@ -127,7 +127,9 @@ const body = [
   box('NOTE', 'If the tool wrote the note before, the boxes show the text of the note now. Change the text and save again. If a person wrote the note, the tool shows that text and keeps it. To replace it, tick "Replace it with the group note above".'),
   gap(),
   box('CAUTION', 'A note that is signed is not changed. Speak to Connie if a signed note is wrong. If a note is set up for the other program (PHP or IOP), the tool does not change it. Tell Mendy.'),
-  new Paragraph({ children: [new PageBreak()] }),
+  gap(),
+  box('NOTE', 'You do not need to click a save button. Each box saves when you click out of it. If you close the panel, it saves first. If the bar is red ("Not saved"), read the message and click Save now. Do not close the Chrome tab while the bar says "Saving".'),
+  gap(),
   h2('Step 3. Individual notes'),
   img('c04_individual.png'),
   ...steps([

@@ -65,7 +65,7 @@ def ca_pictures(pg):
     pg.press('#lsca [data-line="4"]', 'Tab'); pg.wait_for_timeout(5000)
     pg.evaluate("document.getElementById('lsca').scrollTop = 0")
     shot(pg, 'c03_groupnote', '#lsca', [[1, '#lsca-topic'], [2, '#lsca-summary'], [3, '#lsca-group'], [4, '#lsca-status', 'right'],
-                                        [5, '#lsca [data-part="2"]', 'right'], [6, '#lsca [data-line="2"]'], [8, '#lsca-savenotes']])
+                                        [5, ['#lsca [data-part="2"]', '#lsca [data-part="2"] ~ a'], 'right'], [6, '#lsca [data-line="2"]'], [7, '#lsca [data-obj="2:311"]', 'left'], [8, '#lsca-savenotes']])
     pg.click('#lsca-savenotes'); pg.wait_for_timeout(5000)
     # 4. Individual notes
     shot(pg, 'c04_individual', '#lsca', [[1, '#lsca [data-ind="1"]']])
