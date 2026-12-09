@@ -14,6 +14,8 @@ people (19 with `MANY=1`, a full PHP day), so the C.A. panel and Review & sign c
 | `flow_badge` | Count on Connie's Review & sign button (2.5.5): group notes waiting for her Sign and lock; red with the age once one is from a past day |
 | `flow_autosave` (`MANY=1 PROG=PHP`) | Step 2 saves by itself (2.5.7): click-out saves the group text into all 18 present notes, one patient's line saves alone, participation and an objective save on pick, closing the panel saves typed text, the status bar stays in view at the bottom of a 19-person list, and the warning shows next to the button. Nothing signed. The practice day is today in Central time (`TODAY=` to pin it) |
 | `flow_ga_msg` (`MANY=1 PROG=PHP`) | Group attendance on a 19-person day: a mark at the bottom of the list answers in a message that stays in view (2.5.8; Review & sign's message is sticky the same way) |
+| `flow_conflict` (`MANY=1 PROG=PHP`) | Overwrite guard (2.5.9): someone else changes two notes and the topic; the next click-out doesn't overwrite them, yellow boxes say whose login and when; Keep mine replaces, Load their version loads |
+| `flow_race` | Two people at once (2.5.9): Group attendance and C.A. step 1 re-check live marks before saving (no second mark, yellow warning); Review & sign warns on a note changed in the last 15 minutes |
 | `flow_ca` | Screenshots of the whole C.A. run, no checks |
 | `guide_shots` | The pictures for the C.A. guide (run once with `SCRIPTS=ca/ca-tools.user.js`, once with `SCRIPTS=ls-forms.user.js`); see `tools/guide/` |
 

@@ -1990,6 +1990,10 @@ var GA = (function () {
     if (!a.ok) return 'LightningStep didn\'t take the mark for ' + r.short + ' (' + a.status + ').';
     return '';
   }
+  // 2.5.9: the marks on screen can be stale (someone else marked the same group meanwhile: the C.A. panel, another
+  // computer). Read the group again right before saving; anyone whose mark changed is not touched and is shown in yellow.
+  async function liveMarks() { var f = await load(state.date, state.program), m = {}; (f.rows || []).forEach(function (x) { if (x.clientId) m[x.clientId] = { mark: x.mark || 0, noteId: x.noteId }; }); return m; }
+  var WARN = 'margin:6px 0;padding:8px 10px;border-radius:8px;background:#fef9c3;border:2px solid #ca8a04;color:#713f12';
   async function mark(cid, t) {
     if (state.running) return;
     var r = byClient(cid); if (!r || r.mark === t) return;
@@ -1997,6 +2001,10 @@ var GA = (function () {
     if (r.mark && !confirm('Change ' + r.short + ' from ' + ATT_MARK[r.mark] + ' to ' + ATT_MARK[t] + '? The same note is kept.' + (t !== 1 ? ' The day comes off the census and out of billing.' : ''))) return;
     state.running = true;
     try {
+      var live = (await liveMarks())[cid];
+      if (live && live.mark !== (r.mark || 0)) {
+        await reload(); state.msg = '<span style="' + WARN + '">⚠ ' + esc(r.short) + ' was just marked ' + esc(ATT_MARK[live.mark] || 'not marked') + ' by someone else (another screen). Nothing was changed. Look at the list again and click if you still want to change it.</span>'; draw(); return;
+      }
       var err = await markOne(r, t);
       await reload();
       var now = byClient(cid);
@@ -2013,6 +2021,9 @@ var GA = (function () {
     state.running = true;
     var bad = [];
     try {
+      var live = await liveMarks(), taken = list.filter(function (r) { return live[r.clientId] && live[r.clientId].mark !== (r.mark || 0); });
+      if (taken.length) bad.push('Not touched, someone else marked them meanwhile: ' + taken.map(function (r) { return r.short; }).join(', ') + '.');
+      list = list.filter(function (r) { return taken.indexOf(r) < 0; });
       for (var i = 0; i < list.length; i++) {
         state.msg = 'Marking ' + (i + 1) + ' of ' + list.length + '...'; draw();
         var err = await markOne(list[i], 1); if (err) bad.push(err);
@@ -2284,13 +2295,18 @@ var CA = (function () {
     st.busy = true; var bad = [];
     try {
       var pin = session(), day = st.date;
+      // 2.5.9: re-read the group right before saving; anyone someone else marked meanwhile is not touched.
+      var lf = await A.load(day, st.program), lm = {}; (lf.rows || []).forEach(function (x) { if (x.clientId) lm[x.clientId] = x.mark || 0; });
+      var taken = list.filter(function (r) { return lm[r.clientId] !== undefined && lm[r.clientId] !== (r.mark || 0); });
+      if (taken.length) bad.push('Not touched, someone else marked them meanwhile: ' + taken.map(function (r) { return r.short + ' (now ' + (LBL[lm[r.clientId]] || 'not marked') + ')'; }).join(', ') + '. Check the list again.');
+      list = list.filter(function (r) { return taken.indexOf(r) < 0; });
       for (var i = 0; i < list.length; i++) { st.msg = 'Saving ' + (i + 1) + ' of ' + list.length + '...'; draw(); var e = await markOne(list[i], st.want[list[i].clientId], pin, day); if (e) bad.push(e); }
       await sleep(800); await reload();
       // A changed mark changes what the note must say, so its note choices start over.
       list.forEach(function (r) { delete st.notes[r.clientId]; });
       var dk = draft(); list.forEach(function (r) { if (dk.parts) delete dk.parts[r.clientId]; if (dk.objs) delete dk.objs[r.clientId]; }); saveDraft(dk);
       var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== st.want[r.clientId]; });
-      st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
+      st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">' + (missed.length ? 'Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' : (list.length ? 'Saved for ' + list.length + '. ' : '')) + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
       if (!missed.length && !bad.length) st.step = 2;
       draw(); if (st.step === 2) { toTop(); loadNotes(); } else showNear();
     } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); showNear(); }
@@ -2455,7 +2471,7 @@ var CA = (function () {
   function theirs(key) {
     var c = AS.conf[key]; if (!c) return;
     var dr = draft();
-    if (key === 'session') { dr.topic = c.now.topic; dr.summary = c.now.ognote; st.sess.topic = c.now.topic; st.sess.ognote = c.now.ognote; }
+    if (key === 'session') { var s0 = session(); st.sess = st.sess || { id: s0 ? s0.id : 0 }; dr.topic = c.now.topic; dr.summary = c.now.ognote; st.sess.topic = c.now.topic; st.sess.ognote = c.now.ognote; }
     else {
       var n = st.notes[key]; if (n) { n.info = c.now; n.part = c.now.part || n.part; }
       var sp = splitOurs(c.now.data); dr.lines = dr.lines || {}; dr.lines[key] = sp ? sp.line : ''; if (dr.parts) delete dr.parts[key];
@@ -2465,7 +2481,7 @@ var CA = (function () {
   }
   function confKeep(key) {
     var c = AS.conf[key]; if (!c) return;
-    if (key === 'session') { st.sess.topic = c.now.topic; st.sess.ognote = c.now.ognote; queueSave('all', 0); }
+    if (key === 'session') { var s1 = session(); st.sess = st.sess || { id: s1 ? s1.id : 0 }; st.sess.topic = c.now.topic; st.sess.ognote = c.now.ognote; queueSave('all', 0); }
     else { var n = st.notes[key]; if (n) { n.info = c.now; n.replace = true; } queueSave(Number(key), 0); } // Keep mine = replace theirs
     delete AS.conf[key]; var b = $id('lsca-conf-' + key); if (b) b.remove(); asStatus();
   }
@@ -2918,6 +2934,7 @@ var RV = (function () {
       '<div style="margin-top:8px;padding:10px;border:1px solid #d1d5db;border-radius:8px;background:#f9fafb;white-space:pre-wrap;max-height:40vh;overflow:auto">' + esc(n.data || '(no text)') + '</div>';
     if (f.indexOf('NO LINE') > -1 && !n.cantSign && f.indexOf('EMPTY') < 0 && f.indexOf('NO PARTICIPATION') < 0) h += '<label style="display:block;margin-top:8px;color:#b45309"><input type="checkbox" id="lsrv-ovr"' + (st.override ? ' checked' : '') + '> Sign anyway, the line isn\'t needed</label>';
     if (why) h += '<div style="margin-top:8px;color:#b91c1c;font-weight:600">' + esc(why) + '</div>';
+    if (n.recent) h += '<div id="lsrv-recent" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fef9c3;border:2px solid #ca8a04;color:#713f12"><b>⚠ This note was changed ' + (n.recent.ago < 1 ? 'less than a minute' : n.recent.ago + ' minute' + (n.recent.ago === 1 ? '' : 's')) + ' ago</b> (' + esc(n.recent.who) + '\'s login, ' + esc(n.recent.at) + ' Central). The C.A. may still be writing it. Skip it and come back later, or check with her before you sign.</div>';
     h += '<div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">' +
       '<a href="/groupnote/' + n.id + '/edit" target="_blank" rel="noopener" style="padding:8px 14px;border-radius:8px;border:1px solid #1a73e8;color:#1a73e8;text-decoration:none">Open note in LightningStep</a>' +
       '<button type="button" id="lsrv-reload" style="padding:8px 14px;border-radius:8px;border:1px solid #999;background:#fff;cursor:pointer">Read it again</button>' +
@@ -2928,12 +2945,27 @@ var RV = (function () {
     var ov = $id('lsrv-ovr'); if (ov) ov.onchange = function () { st.override = ov.checked; drawReview(); };
     $id('lsrv-skip').onclick = function () { if (st.busy) return; st.done.skipped.push(n); advance(); };
     $id('lsrv-reload').onclick = function () { if (!st.busy) reread(n); };
-    $id('lsrv-sign').onclick = function () { if (!st.busy && !blockReason(n)) sign(n); };
+    $id('lsrv-sign').onclick = function () { if (!st.busy && !blockReason(n)) { if (n.recent && !confirm('This note was changed ' + n.recent.ago + ' minute(s) ago. The C.A. may still be writing it.\n\nSign it anyway?')) return; sign(n); } };
+    recentCheck(n);
   }
   function advance() { st.i++; st.override = false; st.msg = ''; nextReadable(); draw(); }
+  // 2.5.9: since the C.A. panel saves as she writes, a note can be half written. A note changed in the last 15 minutes
+  // gets a yellow warning (who and when, from the note's own history), and Sign asks first.
+  function ctMinutes(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h, mi) / 60000; }
+  function nowCT() { var p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()); var g = function (t) { return Number((p.find(function (x) { return x.type === t; }) || {}).value); }; return ctMinutes(g('year'), g('month'), g('day'), g('hour'), g('minute')); }
+  async function recentCheck(n) {
+    if (n.recentChecked) return; n.recentChecked = true;
+    try {
+      var r = await fetch('/activity/datatable/groupnotes/' + n.id, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
+      var j = await r.json(), row = (j.data || j || [])[0]; if (!row) return;
+      var m = String(row.created_at || '').match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})/); if (!m) return;
+      var ago = nowCT() - ctMinutes(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
+      if (ago >= 0 && ago < 15) { n.recent = { ago: ago, who: row.name || 'someone', at: (Number(m[4]) % 12 || 12) + ':' + m[5] + (Number(m[4]) < 12 ? ' AM' : ' PM') }; if (st.notes[st.i] === n && st.view === 'review') drawReview(); }
+    } catch (e) {}
+  }
   async function reread(n) {
     st.busy = true;
-    try { var fresh = readNoteHtml(n.id, await getHtml('/groupnote/' + n.id + '/edit')); keepFresh(n, fresh); st.msg = fresh.signed ? 'This note is already signed.' : 'Read again.'; }
+    try { var fresh = readNoteHtml(n.id, await getHtml('/groupnote/' + n.id + '/edit')); keepFresh(n, fresh); n.recentChecked = false; n.recent = null; st.msg = fresh.signed ? 'This note is already signed.' : 'Read again.'; }
     catch (e) { st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; }
     finally { st.busy = false; }
     if (n.signed) { st.done.signed.push(n); advance(); } else drawReview();

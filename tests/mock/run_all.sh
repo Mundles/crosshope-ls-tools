@@ -16,4 +16,5 @@ run MANY=1 PROG=PHP python3 run_mock.py flow_autosave
 run MANY=1 PROG=PHP python3 run_mock.py flow_ga_msg
 run MANY=1 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_conflict
 run MANY=1 PROG=PHP python3 run_mock.py flow_conflict
+run python3 run_mock.py flow_race
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi

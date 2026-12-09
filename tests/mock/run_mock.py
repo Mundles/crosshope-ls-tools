@@ -122,6 +122,7 @@ def handle(route, req):
     if path == '/groupsession/%d/edit' % SID: return H(session_html())
     if path == '/groupsession/markattendii':
         cid = int(prm['client_id']); t = int(prm['attendancetype_id'])
+        S.setdefault('mark_calls', []).append((cid, t))
         S['marks'][cid] = t
         if not note_for(cid):
             nid = S['next_note']; S['next_note'] += 1
@@ -129,6 +130,9 @@ def handle(route, req):
         return J({'groupnote': {'client_id': cid}})
     if path == '/groupsession/enrollclient': return J({})
     m = re.match(r'^/activity/datatable/(groupnotes|groupsessions)/(\d+)$', path)
+    if m and S.get('recent'):
+        from datetime import timedelta as _td
+        return J({'data': [{'id': 1, 'description': 'Data updated', 'created_at': (_dt.now(_Z('America/Chicago')) - _td(minutes=2)).strftime('%Y-%m-%d %H:%M'), 'name': 'Connie Taute', 'sfname': 'Connie', 'slname': 'Taute'}]})
     if m: return J({'data': [{'id': 1, 'description': 'Data updated', 'created_at': TODAY + ' 09:42', 'name': S.get('other_name', 'Connie Taute'), 'sfname': 'Connie', 'slname': 'Taute'}]})
     if path == '/groupsession/autoupdategrpsession':
         S['sess'][prm['fieldname']] = prm['fieldval']; return J({'ok': 1})
