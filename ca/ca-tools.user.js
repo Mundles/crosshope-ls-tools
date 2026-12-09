@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.8
+// @version      2.5.9
 // @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -440,12 +440,12 @@ var CA = (function () {
     $id('lsca-x').onclick = async function () {
       if (st.busy) { alert('Still working. Please wait until it finishes.'); return; }
       // 2.5.7: closing saves first.
-      if (st.step === 2) { collect(); if (pending()) { asStatus(); await flush(); } if (AS.err && !confirm('Some notes didn\'t save:\n' + AS.err + '\n\nClose anyway? What you typed stays in this Chrome tab until you close the tab.')) return; }
+      if (st.step === 2) { collect(); if (pending()) { asStatus(); await flush(); } if ((AS.err || confCount()) && !confirm((confCount() ? confCount() + ' change(s) were not saved because someone else changed the same note. Use the yellow boxes first.' : 'Some notes didn\'t save:\n' + AS.err) + '\n\nClose anyway? What you typed stays in this Chrome tab until you close the tab.')) return; }
       b.remove();
     };
-    $id('lsca-again').onclick = async function () { if (st.busy) return; await flush(); refresh(''); };
-    $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
-    [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = async function () { if (st.busy) return; await flush(); st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
+    $id('lsca-again').onclick = async function () { if (st.busy) return; await flush(); Object.keys(AS.conf).forEach(theirs); refresh(''); };
+    $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); AS.conf = {}; st.date = v; st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
+    [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = async function () { if (st.busy) return; await flush(); AS.conf = {}; st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
   }
   function stepsBar() {
     var el = $id('lsca-steps'); if (!el) return;
@@ -643,7 +643,7 @@ var CA = (function () {
     var h = statusHtml() + '<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#ede9fe;font-size:16px">Writing the notes for the <b>' + st.program + '</b> group on <b>' + esc(A.usDate(st.date)) + '</b></div>' +
       '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#faf5ff;border:1px solid #d8b4fe">' +
       '<b>Written once, goes into every patient\'s note</b>' +
-      '<div style="margin-top:8px">Topic or focus<br><input id="lsca-topic" maxlength="250" value="' + esc(topic) + '" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px"></div>' +
+      '<div style="margin-top:8px">Topic or focus<br>' + confBox('session') + '<input id="lsca-topic" maxlength="250" value="' + esc(topic) + '" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px"></div>' +
       '<div style="margin-top:8px">Overall summary of session<br><textarea id="lsca-summary" rows="3" style="font:inherit;width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc(summary) + '</textarea></div>' +
       '<div style="margin-top:8px">Group note: what the group did today<br><textarea id="lsca-group" rows="7" style="font:inherit;width:100%;box-sizing:border-box;padding:6px;border:1px solid #bbb;border-radius:6px" placeholder="For example: The group began with a morning meditation. The group then...">' + esc(dr.group || '') + '</textarea></div>' +
       '</div>';
@@ -662,7 +662,7 @@ var CA = (function () {
         ' <a href="/groupnote/' + r.noteId + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-size:13px">Open note</a>' +
         (wasAbs ? ' <span style="font-size:13px;color:#b45309">This note still says absent. The group note goes in when it saves.</span>' : mine ? ' <span style="font-size:13px;color:#15803d">Already written. The boxes show what the note says now. Changes save by themselves.</span>' : has ? ' <label style="font-size:13px;color:#b45309"><input type="checkbox" data-replace="' + r.clientId + '"' + (n.replace ? ' checked' : '') + '> Replace it with the group note above</label>' : '') + '</div>' +
         (has && !wasAbs && !mine ? '<div style="margin-top:6px;padding:6px 8px;border-left:3px solid #f59e0b;background:#fffbeb;font-size:13px;white-space:pre-wrap;max-height:160px;overflow:auto"><b>This note already has text. It is kept unless you tick Replace:</b>\n' + esc(String(info.data).trim().slice(0, 2000)) + '</div>' : '') +
-        '<textarea data-line="' + r.clientId + '" rows="2" placeholder="How ' + esc(r.short) + ' took part and responded" style="font:inherit;width:100%;box-sizing:border-box;margin-top:6px;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc((dr.lines || {})[r.clientId] || '') + '</textarea>' +
+        confBox(String(r.clientId)) + '<textarea data-line="' + r.clientId + '" rows="2" placeholder="How ' + esc(r.short) + ' took part and responded" style="font:inherit;width:100%;box-sizing:border-box;margin-top:6px;padding:6px;border:1px solid #bbb;border-radius:6px">' + esc((dr.lines || {})[r.clientId] || '') + '</textarea>' +
         (info.objs.length ? '<div style="margin-top:6px;font-size:14px"><b>Treatment plan objectives addressed</b>' + (info.addressed ? ' <span style="color:#555">(' + info.addressed + ' already on the note)</span>' : '') + info.objs.map(function (o) { return '<label style="display:block;margin-top:3px"><input type="checkbox" data-obj="' + r.clientId + ':' + o.id + '"' + (n.objs && n.objs[o.id] ? ' checked' : '') + '> ' + esc(o.text.slice(0, 220)) + '</label>'; }).join('') + '</div>' : '<div style="margin-top:6px;font-size:13px;color:#b45309">No treatment plan objectives to pick' + (info.addressed ? ' (' + info.addressed + ' already on the note)' : '. Tell the clinician if the treatment plan is missing.') + '</div>') +
         '</div>';
     }).join('');
@@ -689,13 +689,69 @@ var CA = (function () {
   // a picked participation or objective saves at once, and typing that stops for 20 seconds saves too. Closing the panel
   // saves first, and leaving the page while something is waiting asks first. Saved, never signed. Added 9 Dec 2026 after
   // the first real run: 30 notes stayed blank because nothing reached LightningStep until "Save all notes" was clicked.
-  var AS = { all: false, cids: {}, timer: null, running: null, again: false, lastOk: 0, err: '', wrote: {}, added: {}, done: 0, total: 0 };
+  var AS = { all: false, cids: {}, timer: null, running: null, again: false, lastOk: 0, err: '', wrote: {}, added: {}, done: 0, total: 0, conf: {} };
+  // 2.5.9 overwrite guard: each save first re-reads the note (and the group's topic and summary) and compares it with the
+  // copy this panel last loaded or saved. If someone else changed it meanwhile (another C.A. panel, Connie's own panel,
+  // or LightningStep's note screen), nothing is written for that note: a yellow box says who and when, with
+  // "Load their version" and "Keep mine". Nothing is overwritten without that click.
+  function confCount() { return Object.keys(AS.conf).length; }
+  function changedSince(seen, now) { if (!seen || !now) return false; return strip(seen.data) !== strip(now.data) || String(seen.part || '') !== String(now.part || ''); }
+  async function lastChange(model, id) {
+    try {
+      var r = await fetch('/activity/datatable/' + model + '/' + id, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
+      var j = await r.json(), row = (j.data || j || [])[0]; if (!row) return '';
+      var m = String(row.created_at || '').match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})/);
+      var when = m ? (Number(m[4]) % 12 || 12) + ':' + m[5] + (Number(m[4]) < 12 ? ' AM' : ' PM') + ' Central' : '';
+      return (row.name ? row.name + '\'s login' : 'someone') + (when ? ' at ' + when : '');
+    } catch (e) { return ''; }
+  }
+  function confBox(key) {
+    var c = AS.conf[key]; if (!c) return '';
+    return '<div id="lsca-conf-' + key + '" style="margin-top:6px;padding:8px 10px;border-radius:8px;background:#fef9c3;border:2px solid #ca8a04;color:#713f12;font-size:14px">' +
+      '<b>⚠ ' + esc(c.what) + ' was changed by ' + esc(c.who || 'someone else') + ', after you opened this panel.</b> Your change was not saved, so theirs is not lost. ' +
+      '<button type="button" data-conf-load="' + key + '" style="margin-left:4px;padding:3px 10px;border-radius:6px;border:1px solid #713f12;background:#fff;cursor:pointer">Load their version</button> ' +
+      '<button type="button" data-conf-keep="' + key + '" style="padding:3px 10px;border-radius:6px;border:0;background:#b91c1c;color:#fff;cursor:pointer">Keep mine (replace theirs)</button></div>';
+  }
+  // Shows the box without redrawing the panel (so typing isn't interrupted).
+  function showConf(key) {
+    var old = $id('lsca-conf-' + key); if (old) old.remove();
+    var anchor = key === 'session' ? $id('lsca-topic') : document.querySelector('#lsca [data-line="' + key + '"]');
+    if (!anchor || !anchor.parentNode) return;
+    var d = document.createElement('div'); d.innerHTML = confBox(key);
+    var el = d.firstChild; anchor.parentNode.insertBefore(el, anchor);
+    wireConf(el);
+  }
+  function wireConf(root) {
+    [].forEach.call((root || document).querySelectorAll('[data-conf-load]'), function (b) { b.onclick = function () { confLoad(b.getAttribute('data-conf-load')); }; });
+    [].forEach.call((root || document).querySelectorAll('[data-conf-keep]'), function (b) { b.onclick = function () { confKeep(b.getAttribute('data-conf-keep')); }; });
+  }
+  async function confLoad(key) { theirs(key); draw(); }
+  // Their version becomes what this panel shows and works from (used by Load their version and Check again).
+  function theirs(key) {
+    var c = AS.conf[key]; if (!c) return;
+    var dr = draft();
+    if (key === 'session') { dr.topic = c.now.topic; dr.summary = c.now.ognote; st.sess.topic = c.now.topic; st.sess.ognote = c.now.ognote; }
+    else {
+      var n = st.notes[key]; if (n) { n.info = c.now; n.part = c.now.part || n.part; }
+      var sp = splitOurs(c.now.data); dr.lines = dr.lines || {}; dr.lines[key] = sp ? sp.line : ''; if (dr.parts) delete dr.parts[key];
+      if (sp && sp.group) AS.wrote[strip(sp.group)] = true;
+    }
+    saveDraft(dr); delete AS.conf[key];
+  }
+  function confKeep(key) {
+    var c = AS.conf[key]; if (!c) return;
+    if (key === 'session') { st.sess.topic = c.now.topic; st.sess.ognote = c.now.ognote; queueSave('all', 0); }
+    else { var n = st.notes[key]; if (n) { n.info = c.now; n.replace = true; } queueSave(Number(key), 0); } // Keep mine = replace theirs
+    delete AS.conf[key]; var b = $id('lsca-conf-' + key); if (b) b.remove(); asStatus();
+  }
   function clock(t) { var d = new Date(t), h = d.getHours(), m = d.getMinutes(); return (h % 12 || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' AM' : ' PM'); }
   function pending() { return !!(AS.timer || AS.running || AS.all || Object.keys(AS.cids).length); }
   function statusHtml() { return '<div id="lsca-status" style="position:sticky;top:-16px;z-index:2;margin:10px -16px 0;padding:9px 16px;font-weight:700;font-size:15px;border-top:2px solid ' + COLOR + ';border-bottom:2px solid ' + COLOR + '"></div>'; }
   function asStatus() {
     var t, bg, col;
-    if (AS.running) { t = 'Saving to LightningStep' + (AS.total > 1 ? ' (' + AS.done + ' of ' + AS.total + ')' : '') + '... You can keep writing.'; bg = '#f1f5f9'; col = '#334155'; }
+    var nc = confCount();
+    if (nc && !AS.running) { t = '⚠ ' + nc + (nc === 1 ? ' change was' : ' changes were') + ' NOT saved because someone else changed the same note' + (nc === 1 ? '' : 's') + '. See the yellow box' + (nc === 1 ? '' : 'es') + '.'; bg = '#fef9c3'; col = '#713f12'; }
+    else if (AS.running) { t = 'Saving to LightningStep' + (AS.total > 1 ? ' (' + AS.done + ' of ' + AS.total + ')' : '') + '... You can keep writing.'; bg = '#f1f5f9'; col = '#334155'; }
     else if (AS.err) { t = '⚠ Not saved: ' + AS.err + ' Click Save now to try again.'; bg = '#fef2f2'; col = '#b91c1c'; }
     else if (pending()) { t = 'Saving in a moment...'; bg = '#fffbeb'; col = '#92400e'; }
     else if (AS.lastOk) { t = '✓ Saved to LightningStep at ' + clock(AS.lastOk) + '. Not signed: the clinician signs.'; bg = '#f0fdf4'; col = '#15803d'; }
@@ -713,6 +769,18 @@ var CA = (function () {
   async function saveSession(dr, s) {
     var bad = [];
     if (!st.sess || st.sess.id !== s.id) return bad;
+    var want = { topic: String(dr.topic || '').trim(), ognote: String(dr.summary || '').trim() };
+    if ((!want.topic || want.topic === (st.sess.topic || '').trim()) && want.ognote === (st.sess.ognote || '').trim()) return bad;
+    try { // 2.5.9: someone else changed the group's topic or summary since this panel read it?
+      var sh = await (await fetch('/groupsession/' + s.id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })).text();
+      var sd = new DOMParser().parseFromString(sh, 'text/html');
+      var now = { topic: ((sd.querySelector('#groupsession_form [name=topic]') || {}).value || '').trim(), ognote: ((sd.querySelector('#groupsession_form [name=ognote]') || {}).value || '').trim() };
+      var mineT = want.topic || now.topic, mineO = want.ognote;
+      if ((now.topic !== (st.sess.topic || '').trim() && now.topic !== mineT) || (now.ognote !== (st.sess.ognote || '').trim() && now.ognote !== mineO)) {
+        AS.conf.session = { what: 'The group\'s topic or overall summary', who: await lastChange('groupsessions', s.id), now: now };
+        showConf('session'); return bad;
+      }
+    } catch (e0) {}
     var sets = [['topic', String(dr.topic || '').trim()], ['ognote', String(dr.summary || '').trim()]];
     for (var k = 0; k < sets.length; k++) {
       if (sets[k][0] === 'topic' && !sets[k][1]) continue;
@@ -729,6 +797,10 @@ var CA = (function () {
     var info = await readNote(x.r.noteId);
     if (info.signed) return [x.r.short + ' was signed meanwhile. Not changed.'];
     if (info.eie) return [];
+    if (changedSince(x.info, info)) { // 2.5.9: changed by someone else since this panel last read or saved it
+      AS.conf[x.r.clientId] = { what: x.r.short + '\'s note', who: await lastChange('groupnotes', x.r.noteId), now: info };
+      showConf(String(x.r.clientId)); return [];
+    }
     var wg = wrongGroup(info, s); if (wg) return [x.r.short + '\'s note ' + wg + '. Not changed.'];
     var f = info.form, fd = new FormData(f);
     fd.delete('dss'); fd.delete('action');
@@ -774,6 +846,7 @@ var CA = (function () {
     var out = [], group = String(dr.group || '').trim();
     present().concat(absent()).forEach(function (r) {
       if (only && !only[r.clientId]) return;
+      if (AS.conf[r.clientId]) return; // waits for Load their version or Keep mine
       var n = st.notes[r.clientId] || {}, info = n.info;
       if (!r.noteId || !info || info.signed || info.eie || wrongGroup(info, session())) return;
       var has = strip(info.data).length > 0, abs = isAbs(info.data), ours = OURS.test(info.data);
@@ -810,7 +883,7 @@ var CA = (function () {
     })();
     try { await AS.running; } finally { AS.running = null; asStatus(); }
   }
-  window.addEventListener('beforeunload', function (e) { if ($id('lsca') && st.step === 2 && (pending() || AS.err)) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', function (e) { if ($id('lsca') && st.step === 2 && (pending() || AS.err || confCount())) { e.preventDefault(); e.returnValue = ''; } });
 
   function wireNote() {
     // Typing keeps a copy in this tab; clicking out of a box saves it to LightningStep.
@@ -828,6 +901,7 @@ var CA = (function () {
     [].forEach.call(document.querySelectorAll('#lsca [data-replace]'), function (c) { c.onchange = function () { var cid = Number(c.getAttribute('data-replace')); (st.notes[cid] || {}).replace = c.checked; if (c.checked) queueSave(cid, 200); }; });
     [].forEach.call(document.querySelectorAll('#lsca [data-obj]'), function (c) { c.onchange = function () { var p = c.getAttribute('data-obj').split(':'); var n = st.notes[Number(p[0])]; if (n) { n.objs = n.objs || {}; n.objs[p[1]] = c.checked; } var d = draft(); d.objs = d.objs || {}; d.objs[p[0]] = d.objs[p[0]] || {}; d.objs[p[0]][p[1]] = c.checked; saveDraft(d); if (c.checked) queueSave(Number(p[0]), 200); }; });
     var sv = $id('lsca-savenotes'); if (sv) sv.onclick = saveNotes;
+    wireConf(document.getElementById('lsca'));
     asStatus();
   }
   function noteText(r, dr) {
@@ -849,6 +923,7 @@ var CA = (function () {
       await runSaves();
       var blank = present().filter(function (r) { return !String((dr.lines || {})[r.clientId] || '').trim(); });
       st.sess = null; await loadNotes();
+      if (confCount() && !AS.err) AS.err = confCount() + ' note(s) were changed by someone else. Use the yellow boxes.';
       st.msg = AS.err ? '<span style="color:#b91c1c">' + esc(AS.err) + '</span>' : '<b style="color:#15803d">All notes are saved (not signed).</b>' + (blank.length ? ' No individual line yet for: ' + esc(blank.map(function (r) { return r.short; }).join(', ')) + '.' : '') + ' Next: individual notes.';
       if (!AS.err) st.step = 3;
       draw(); if (AS.err) showNear(); else toTop();
@@ -913,7 +988,7 @@ var CA = (function () {
 
   function open() {
     var old = $id('lsca'); if (old) { if (!st.busy) old.remove(); return; }
-    st.date = A.todayCT(); st.step = 1; st.want = {}; st.notes = {}; st.sess = null; st.msg = ''; st.who = false;
+    st.date = A.todayCT(); st.step = 1; st.want = {}; st.notes = {}; st.sess = null; st.msg = ''; st.who = false; AS.conf = {};
     shell(); refresh('');
   }
   return { open: open, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };

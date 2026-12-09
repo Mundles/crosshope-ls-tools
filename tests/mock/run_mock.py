@@ -128,6 +128,8 @@ def handle(route, req):
             S['notes'][nid] = {'cid': cid, 'data': '', 'part': '', 'topic': 'IOP', 'signed': False, 'objs': set()}
         return J({'groupnote': {'client_id': cid}})
     if path == '/groupsession/enrollclient': return J({})
+    m = re.match(r'^/activity/datatable/(groupnotes|groupsessions)/(\d+)$', path)
+    if m: return J({'data': [{'id': 1, 'description': 'Data updated', 'created_at': TODAY + ' 09:42', 'name': S.get('other_name', 'Connie Taute'), 'sfname': 'Connie', 'slname': 'Taute'}]})
     if path == '/groupsession/autoupdategrpsession':
         S['sess'][prm['fieldname']] = prm['fieldval']; return J({'ok': 1})
     m = re.match(r'^/groupnote/(\d+)/edit$', path)
