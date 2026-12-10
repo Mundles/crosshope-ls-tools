@@ -21,8 +21,8 @@ def steps(pg):
     R['yellow'] = pg.inner_text('.lskw-box') if pg.query_selector('.lskw-box') else ''
     R['plan_refused'] = S['prog'][N]['plan']
     S['au_mode'] = ''
-    if pg.query_selector('.lskw-box [data-kw="mine"]'):
-        pg.click('.lskw-box [data-kw="mine"]'); pg.wait_for_timeout(3500)
+    if pg.query_selector('.lskw-box [data-kw-put="0"]'):
+        pg.click('.lskw-box [data-kw-put="0"]'); pg.wait_for_timeout(3500)
     R['plan_after'] = S['prog'][N]['plan']
     # a copy whose text LightningStep already has: no bar, copy dropped
     S['prog'][N]['data'] = 'TEST already saved.'

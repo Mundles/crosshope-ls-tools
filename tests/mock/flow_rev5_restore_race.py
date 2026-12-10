@@ -25,8 +25,8 @@ def steps(pg):
     R['yellow'] = (pg.inner_text('.lskw-box') + ' ' + pg.eval_on_selector('.lskw-box textarea', 'e=>e.value')) if pg.query_selector('.lskw-box') else ''
     R['copy_after'] = copies(pg)
     # her choice: Put mine back saves the old paragraph
-    if pg.query_selector('.lskw-box [data-kw="mine"]'):
-        pg.click('.lskw-box [data-kw="mine"]'); pg.wait_for_timeout(4000)
+    if pg.query_selector('.lskw-box [data-kw-put="0"]'):
+        pg.click('.lskw-box [data-kw-put="0"]'); pg.wait_for_timeout(4000)
     R['server_after_mine'] = S['prog'][N]['data']
     R['copy_end'] = copies(pg)
     print('RESULTS:', R)

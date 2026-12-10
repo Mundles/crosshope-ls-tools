@@ -27,6 +27,7 @@ def steps(pg):
     R['bar_while_open'] = p2.inner_text('#lskw-bar') if p2.query_selector('#lskw-bar') else ''
     pg.close()  # the tab is closed
     S['gn_fail'] = False
+    p2.wait_for_timeout(16000)  # (2.6.1 review 2) a tab counts as gone once it has been quiet for 15 seconds
     p2.reload(); p2.wait_for_timeout(300); inject(p2); p2.wait_for_timeout(3500)
     R['bar'] = p2.inner_text('#lskw-bar') if p2.query_selector('#lskw-bar') else ''
     p2.click('#lskw-bar [data-kwca]'); p2.wait_for_timeout(14000)

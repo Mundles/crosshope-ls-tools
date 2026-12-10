@@ -62,7 +62,7 @@ def steps(pg):
         R['dbg_copies'] = pg.evaluate("JSON.stringify(Object.keys(localStorage).filter(k=>k.startsWith('lskw|')).map(k=>[k, localStorage.getItem(k)]))")
         R['dbg_box'] = pg.eval_on_selector('#data', 'e=>e.value'); R['dbg_status'] = pg.inner_text('#lskw-status') if pg.query_selector('#lskw-status') else ''
         print('RESULTS:', R); return
-    pg.click('.lskw-box [data-kw="mine"]'); pg.wait_for_timeout(3500)
+    pg.click('.lskw-box [data-kw-put="0"]'); pg.wait_for_timeout(3500)
     R['data_after_mine'] = S['prog'][N]['data']
     R['copies_left'] = pg.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('lskw|'))")
     R['service_hint'] = 'pick the Service' in pg.inner_text('#lskw-status')
