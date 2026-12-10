@@ -60,4 +60,12 @@ run MANY=1 PROG=PHP python3 run_mock.py flow_rev4_make
 run MANY=1 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev4_make
 run MANY=1 PROG=PHP python3 run_mock.py flow_rev4_resume
 run MANY=1 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev4_resume
+run python3 run_mock.py flow_kw_note
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_kw_note
+run SCRIPTS=ls-forms.user.js,ca/ca-tools.user.js python3 run_mock.py flow_kw_note
+run python3 run_mock.py flow_kw_group
+run python3 run_mock.py flow_kw_rescue
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_kw_rescue
+run python3 run_mock.py flow_kw_step3
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_kw_step3
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi

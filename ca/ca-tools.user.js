@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.5.13
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. Built from ls-forms.user.js by tools/build-ca.py.
+// @version      2.6.0
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -498,8 +498,27 @@ var CA = (function () {
     return uidP;
   }
   function draftKey() { return 'lsca-draft|' + st.date + '|' + st.program; }
-  function draft() { try { return JSON.parse(sessionStorage.getItem(draftKey()) || '{}'); } catch (e) { return {}; } }
-  function saveDraft(d) { try { sessionStorage.setItem(draftKey(), JSON.stringify(d)); } catch (e) {} }
+  // 2.6.0: the draft lives in this tab (sessionStorage), so closing the tab while something typed hadn't reached
+  // LightningStep lost it. While the draft is marked unsaved, a rescue copy is kept on this computer for this login
+  // (localStorage, 7 days); a new tab opening the same day and group takes it up and saves it (the 2.5.10 resume, with
+  // its overwrite guard). It is removed as soon as everything is saved. "Pick up where you left off" lists it.
+  function rescueKey() { return 'lsca-rescue|' + (st.uid || '') + '|' + st.date + '|' + st.program; }
+  function draft() {
+    try {
+      var s = sessionStorage.getItem(draftKey());
+      if (s == null && st.uid) {
+        var r = localStorage.getItem(rescueKey()), o = r ? JSON.parse(r) : null;
+        if (o && o.dirty && Date.now() - (o._at || 0) < 7 * 86400000) { s = r; sessionStorage.setItem(draftKey(), r); }
+      }
+      return JSON.parse(s || '{}');
+    } catch (e) { return {}; }
+  }
+  function saveDraft(d) {
+    try {
+      sessionStorage.setItem(draftKey(), JSON.stringify(d));
+      if (st.uid) { if (d.dirty) { var o = JSON.parse(JSON.stringify(d)); o._at = Date.now(); localStorage.setItem(rescueKey(), JSON.stringify(o)); } else localStorage.removeItem(rescueKey()); }
+    } catch (e) {}
+  }
   function session() { var s = st.sessions[st.program] || []; return s.length === 1 ? s[0] : null; }
   // 2.5.7: the message also shows right above the Save button and is scrolled into view. On a 19-patient PHP day the
   // top message was about 3,300 px above the button, so a refused Save looked like nothing happened (9 Dec 2026).
@@ -1239,11 +1258,45 @@ var CA = (function () {
       return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + esc(r.short) + '</td><td style="padding:6px 4px">' +
         (started && started !== 'opened' ? '<a href="/prognote/' + esc(started) + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-weight:600">Open the note I started</a>' : started === 'opened' ? '<span style="color:#b45309">Opened in a new tab. Look for that tab.</span> <button type="button" data-ind="' + r.clientId + '" style="padding:3px 8px;border-radius:6px;border:1px solid #999;background:#fff;cursor:pointer">Start another</button>' : '<button type="button" data-ind="' + r.clientId + '" style="padding:5px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Start individual note</button>') + '</td></tr>';
     }).join('') + '</table>' +
-      '<div style="margin-top:10px;font-size:13px;color:#555">On the note: pick the Service (the code must match the time), write the note, and click SAVE. Don\'t tick Sign and Lock. The clinician signs.</div>';
+      '<div style="margin-top:10px;font-size:13px;color:#555">On the note: write in each box (it saves by itself when you pause), pick the Service (the code must match the time), and click SAVE. Don\'t tick Sign and Lock. The clinician signs.</div>' +
+      '<div style="margin-top:12px;padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0"><b>Still open on this login</b> (individual notes not signed yet) <button type="button" id="lsca-indre" style="margin-left:6px;padding:1px 8px;border-radius:6px;border:1px solid #999;background:#fff;cursor:pointer;font-size:12px">Check again</button><div id="lsca-indopen" style="margin-top:4px">' + (IND.html || 'Checking...') + '</div></div>';
     return h;
   }
   function wireInd() {
     [].forEach.call(document.querySelectorAll('#lsca [data-ind]'), function (b) { b.onclick = function () { startInd(Number(b.getAttribute('data-ind')), b); }; });
+    var re = $id('lsca-indre'); if (re) re.onclick = function () { var el = $id('lsca-indopen'); if (el) el.innerHTML = 'Checking...'; checkInd(); };
+    if (!IND.html || Date.now() - IND.at > 60000) checkInd();
+  }
+  // 2.6.0: Mendy, 10 Dec: "pick up where you left off, or something is still open". Four individual notes on Connie's
+  // login (12/8 and 12/9) were opened and stayed blank. This lists every individual note on this login that isn't
+  // signed (LightningStep's own Unsigned Documentation list, last 14 days), reads each one, and says blank, typed text
+  // waiting on this computer, no Service yet, or written and waiting to be signed.
+  var IND = { at: 0, html: '', run: 0 };
+  async function checkInd() {
+    var my = ++IND.run;
+    var put = function (html) { if (my !== IND.run) return; IND.html = html; IND.at = Date.now(); var el = $id('lsca-indopen'); if (el) el.innerHTML = html; };
+    try {
+      var uid = st.uid || await readUid(); if (!uid) throw new Error('login');
+      var H = { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' };
+      var j = await (await fetch('/dsschecks/getunsigned/' + uid, { credentials: 'same-origin', headers: H })).json();
+      var rows = ((j && j.data) || []).filter(function (r) { return r.modelname === 'prognote' && !(Number(r.agedays) > 14); }).slice(0, 20);
+      if (!rows.length) { put('<span style="color:#15803d">None. Every individual note on this login is signed.</span>'); return; }
+      var out = [];
+      for (var i = 0; i < rows.length; i++) {
+        if (my !== IND.run) return;
+        var r = rows[i], id = Number(r.doc_id); if (!id) continue;
+        var res = await fetch('/prognote/' + id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+        var d = new DOMParser().parseFromString(await res.text(), 'text/html'), f = d.getElementById('frmprognote');
+        var len = 0; ['data', 'assessment', 'plan'].forEach(function (n) { var e = f && f.querySelector('[name="' + n + '"]'); len += e ? String(e.value || '').trim().length : 0; });
+        var svc = f && f.querySelector('[name=service_id]'), typed = false;
+        try { typed = !!localStorage.getItem('lskw|' + uid + '|/prognote/' + id + '/edit'); } catch (e) {}
+        var fn = String(r.fname || '').trim().split(/\s+/)[0], li = String(r.lname || '').trim().charAt(0).toUpperCase();
+        var who = (fn + (li ? ' ' + li + '.' : '')).trim() || 'Patient';
+        var stt = !f ? ['#b91c1c', 'couldn\'t read it'] : typed ? ['#b45309', 'typed text not in LightningStep yet: open it and it goes in'] : !len ? ['#b45309', 'blank: open it and write it'] : !(svc && svc.value) ? ['#b45309', 'written; pick the Service, then Save'] : ['#15803d', 'written, waiting to be signed'];
+        out.push('<div style="padding:3px 0"><a href="/prognote/' + id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8;font-weight:600">' + esc(who) + ', ' + esc(String(r.datedoc || '').slice(0, 5)) + '</a> <span style="color:' + stt[0] + '">' + esc(stt[1]) + '</span></div>');
+      }
+      put(out.join('') || 'None.');
+    } catch (e) { put('<span style="color:#b91c1c">Couldn\'t check the open individual notes. Click step 3 again to retry.</span>'); }
   }
   async function startInd(cid, b) {
     var r = byClient(cid); if (!r || st.busy) return;
@@ -1282,7 +1335,7 @@ var CA = (function () {
     if (dt && dt.value !== o.date && !dt.disabled) { dt.value = o.date; try { window.jQuery(dt).trigger('change'); } catch (e) { dt.dispatchEvent(new Event('change', { bubbles: true })); } moved = true; }
     var bar = document.createElement('div'); bar.id = 'lsca-bar';
     bar.style.cssText = 'position:sticky;top:0;z-index:2147483645;background:' + COLOR + ';color:#fff;padding:10px 16px;font:600 15px system-ui,"Segoe UI",sans-serif';
-    bar.textContent = 'Individual note for ' + o.who + ', ' + A.usDate(o.date) + (moved ? ' (date set to the group\'s day)' : '') + '. 1) Pick the Service. 2) Write the note. 3) Click SAVE. Don\'t tick Sign and Lock: the clinician signs.';
+    bar.textContent = 'Individual note for ' + o.who + ', ' + A.usDate(o.date) + (moved ? ' (date set to the group\'s day)' : '') + '. Write in each box: it saves by itself when you pause. Pick the Service, then click SAVE. Don\'t tick Sign and Lock: the clinician signs.';
     document.body.insertBefore(bar, document.body.firstChild);
   }
 
@@ -1316,7 +1369,360 @@ var CA = (function () {
     if (!document.querySelector('meta[name="csrf-token"]') || /^\/(auth|login|password|logout|session)/i.test(location.pathname) || /\/(edit|create)(\/|$)/i.test(location.pathname)) return;
     setTimeout(async function () { if ($id('lsca')) return; var uid = await readUid(); if (!$id('lsca') && savedPanel(uid)) open(); }, 1500);
   }
-  return { open: open, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
+  // 2.6.0: "Pick up where you left off" opens the panel at the day and group whose writing didn't all save.
+  async function openAt(date, program) {
+    var uid = await readUid();
+    try { sessionStorage.setItem(PANEL_KEY, JSON.stringify({ date: date, program: program, step: 2, at: Date.now(), day: A.todayCT(), tab: tabName(), uid: uid })); } catch (e) {}
+    try { localStorage.setItem('lsca-program', program); } catch (e) {}
+    return open();
+  }
+  return { open: open, openAt: openAt, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
+})();
+
+
+// ---------- Keeps her writing on LightningStep's own pages (2.6.0, 10 Dec 2026) ----------
+// Mendy, 10 Dec: autosave in every part of the buttons, and pick up where you left off.
+// Found live 10 Dec on Demo W. (Connie's login, test note 1796):
+//   - LightningStep's Individual Note page saves each box by itself when you click out of it ($('body').delegate('.au',
+//     'change') -> POST /ice/autoupdateform {tablename, listtype, doc_id, updatelist, fieldname, fieldval}).
+//   - Text typed in a box and then left (tab closed, page left) while the cursor is still in it is lost, with no
+//     warning. That is the only way a typed note goes missing there.
+//   - Its Save stays greyed out ("You must select a service in order to save") until a Service is picked.
+//   - Activity History doesn't record those box saves.
+//   Forms (assessments, /formdata/<id>/edit) save the same way (.autoupdateformdata -> POST /formdata/autoupdateformdata).
+//   The group note page (/groupnote/<id>/edit) has no box saves: only its Save button.
+// On those pages this script:
+//   1. keeps a copy of each box she types in on this computer (this login only; removed as soon as LightningStep has
+//      it; dropped after 7 days);
+//   2. sends the box through LightningStep's own box save 2 seconds after she stops typing (a group note page saves
+//      the note the way its Save does, 3 seconds after, never signing);
+//   3. shows a small status at the bottom left ("Saved to LightningStep at 3:12 PM");
+//   4. asks before the page closes while something hasn't gone yet;
+//   5. when she comes back to that page, puts back what didn't save and saves it, unless the box changed since
+//      (then a yellow box: Put mine back / Keep this one);
+//   6. on every other page, a "Pick up where you left off" bar lists what hasn't reached LightningStep yet (these
+//      pages, and a C.A. group-note day whose writing didn't all save), with links.
+// Nothing is signed. No patient name or text leaves this computer except to LightningStep itself.
+var KW = (function () {
+  var PFX = 'lskw|', KEEP_MS = 7 * 86400000, PAUSE = 2000, PAUSE_NOTE = 3000, CONFIRM_MS = 10000;
+  var AUTO = '.au, .autoupdateformdata, .safeautoupdate';
+  var $id = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var norm = function (t) { return String(t == null ? '' : t).replace(/\r\n?/g, '\n').trim(); };
+  var t12 = function (ms) { var d = new Date(ms), h = d.getHours(); return (h % 12 || 12) + ':' + ('0' + d.getMinutes()).slice(-2) + ' ' + (h < 12 ? 'AM' : 'PM'); };
+  var usShort = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[2] + '/' + m[3] : ''; };
+  var st = { uid: '', page: null, sent: {}, base: {}, timers: {}, flight: {}, asked: {}, err: '', lastOk: 0, submitting: 0, pending: false, restored: 0, busyNote: false, againNote: false, noteTimer: null };
+
+  // This page's login, cached in the tab for 5 minutes (one read of LightningStep's own home view).
+  var uidP = null;
+  function readUid() {
+    if (uidP) return uidP;
+    try { var c = JSON.parse(sessionStorage.getItem('lskw-uid') || 'null'); if (c && c.u && Date.now() - c.at < 300000) return (uidP = Promise.resolve(String(c.u))); } catch (e) {}
+    uidP = fetch('/home/getunsigned', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+      .then(function (r) { return r.text(); })
+      .then(function (v) { var m = v.match(/userId\s*=\s*\\?["'](\d+)/), u = m ? m[1] : ''; try { if (u) sessionStorage.setItem('lskw-uid', JSON.stringify({ u: u, at: Date.now() })); } catch (e) {} return u; })
+      .catch(function () { return ''; });
+    return uidP;
+  }
+
+  // ---------- which page ----------
+  function pageInfo() {
+    var p = location.pathname, m = p.match(/^\/([a-z]+)\/(\d+)\/edit\/?$/i);
+    if (!m) return null;
+    var model = m[1].toLowerCase(), form = null, kind = '';
+    if (model === 'groupnote') { form = $id('frmgroup'); kind = 'gn'; if (!form || !form.querySelector('textarea[name=data]')) return null; }
+    else { var f = document.querySelector(AUTO); if (!f) return null; form = f.form || (f.closest && f.closest('form')) || document.body; kind = 'au'; }
+    var head = [].map.call(document.querySelectorAll('h1,h2,h3,h4,h5,.panel-title,.card-title'), function (e) { return e.textContent.replace(/\s+/g, ' ').trim(); })
+      .filter(function (t) { return / for \S/.test(t) && /note|plan|assessment|form/i.test(t) && t.length < 120; })[0] || '';
+    var wm = head.match(/ for (\S+).*\s(\S)\S*$/), who = wm ? wm[1] + ' ' + wm[2].toUpperCase() + '.' : '';
+    var label = { prognote: 'Individual note', groupnote: 'Group note', formdata: (document.title || 'Form').trim(), txplan: 'Treatment plan' }[model] || 'LightningStep page';
+    var dEl = document.querySelector('[name=chosen_date]') || document.querySelector('[name=datedoc]');
+    return { kind: kind, model: model, id: m[2], form: form, label: label, who: who, date: dEl ? String(dEl.value || '') : '', path: p };
+  }
+  function isOurs(e) {
+    if (!st.page || !e || !e.name || e.disabled || e.readOnly) return false;
+    if (st.page.kind === 'gn') return e.form === st.page.form && (e.name === 'data' || e.name === 'topic');
+    return !!(e.matches && e.matches(AUTO)) && (e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && (e.type === 'text' || e.type === '')));
+  }
+  function fields() {
+    if (!st.page) return [];
+    var list = st.page.kind === 'gn' ? [].slice.call(st.page.form.querySelectorAll('textarea[name=data], input[name=topic]')) : [].slice.call(document.querySelectorAll('textarea, input'));
+    return list.filter(isOurs);
+  }
+  function field(name) { return fields().filter(function (e) { return e.name === name; })[0] || null; }
+  function known(el) { if (st.base[el.name] === undefined) { st.base[el.name] = el.value; st.sent[el.name] = el.value; } }
+  function unsent(el) { known(el); return norm(el.value) !== norm(st.sent[el.name]); }
+
+  // ---------- the copy on this computer ----------
+  function key() { return PFX + st.uid + '|' + st.page.path; }
+  function loadCopy() { try { var c = JSON.parse(localStorage.getItem(key()) || 'null'); return c && c.f ? c : null; } catch (e) { return null; } }
+  function putCopy(c) { try { if (!c || !Object.keys(c.f).length) localStorage.removeItem(key()); else localStorage.setItem(key(), JSON.stringify(c)); } catch (e) {} }
+  function remember(el) {
+    if (!st.uid) { st.pending = true; return; }
+    known(el);
+    var c = loadCopy() || { v: 1, path: st.page.path, kind: st.page.kind, label: st.page.label, who: st.page.who, date: st.page.date, f: {} };
+    if (!unsent(el)) delete c.f[el.name];
+    else c.f[el.name] = { v: el.value, b: c.f[el.name] ? c.f[el.name].b : st.base[el.name] };
+    c.t = Date.now(); putCopy(c);
+  }
+  function forget(name, val) { if (!st.uid) return; var c = loadCopy(); if (c && c.f[name] && norm(c.f[name].v) === norm(val)) { delete c.f[name]; putCopy(c); } }
+
+  // ---------- sending ----------
+  // LightningStep's own box save, watched where it goes out (it runs through XMLHttpRequest via jQuery).
+  function watchXhr() {
+    if (window.__lskwXhr) return; window.__lskwXhr = true;
+    var P = XMLHttpRequest.prototype, oOpen = P.open, oSend = P.send;
+    P.open = function (m, u) { try { this.__lskw = /autoupdate/i.test(String(u)) ? 1 : 0; } catch (e) {} return oOpen.apply(this, arguments); };
+    P.send = function (body) {
+      try {
+        if (this.__lskw && st.page && st.page.kind === 'au') {
+          var p = typeof body === 'string' ? new URLSearchParams(body) : (body && typeof body.get === 'function' ? body : null);
+          var name = p ? p.get('fieldname') : null, val = p ? p.get('fieldval') : null;
+          if (name != null && val != null) {
+            st.flight[name] = val; show();
+            this.addEventListener('loadend', function () {
+              var txt = ''; try { txt = String(this.responseText || '').trim(); } catch (e) {}
+              if (st.flight[name] === val) delete st.flight[name];
+              done(name, val, this.status >= 200 && this.status < 300 && txt !== 'Unauthorized.', this.status, txt);
+            });
+          }
+        }
+      } catch (e) {}
+      return oSend.apply(this, arguments);
+    };
+  }
+  function done(name, val, ok, status, txt) {
+    if (ok) {
+      st.sent[name] = val; delete st.asked[name]; st.lastOk = Date.now(); st.err = '';
+      forget(name, val);
+    } else {
+      st.err = txt === 'Unauthorized.' || status === 401 || status === 419
+        ? 'LightningStep signed you out, so the last box didn\'t save. It is kept on this computer: sign in, open this page again, and it goes back in by itself.'
+        : 'A box didn\'t save (LightningStep answered ' + (status || 'nothing') + '). It is kept on this computer. Click in the box and out again to retry.';
+      var el = field(name); if (el) remember(el);
+    }
+    show();
+  }
+  function send(el) {
+    if (!el || !st.page) return;
+    if (!unsent(el)) { forget(el.name, el.value); show(); return; }
+    if (st.page.kind === 'gn') { queueNote(0); return; }
+    if (st.flight[el.name] !== undefined && norm(st.flight[el.name]) === norm(el.value)) return; // already going
+    st.asked[el.name] = { v: el.value, at: Date.now() };
+    el.dispatchEvent(new Event('change', { bubbles: true })); // LightningStep's own handler sends it
+    var name = el.name;
+    setTimeout(function () { var a = st.asked[name], e2 = field(name); if (a && e2 && unsent(e2) && !st.flight[name] && Date.now() - a.at >= CONFIRM_MS - 100) { st.err = 'LightningStep hasn\'t confirmed the last box. It is kept on this computer.'; show(); } }, CONFIRM_MS);
+    show();
+  }
+
+  // Group note page: LightningStep has no box saves there, so the note is saved the way its Save does (same form,
+  // never dss, so never signed), after a fresh read so someone else's newer change is never written over.
+  function loginPage(res, html) { return /name=["']password["']/i.test(html) && /\/(auth\/)?login/i.test(String(res.url || '') + html.slice(0, 4000)); }
+  async function readNote() {
+    var res = await fetch(location.pathname, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }), h = await res.text();
+    if (loginPage(res, h)) throw new Error('signin');
+    var d = new DOMParser().parseFromString(h, 'text/html'), f = d.getElementById('frmgroup');
+    if (!f) throw new Error('read');
+    var g = function (n) { var e = f.querySelector('[name="' + n + '"]'); return e ? String(e.value || '') : ''; };
+    return { data: g('data'), topic: g('topic'), signed: !d.getElementById('dss') };
+  }
+  function queueNote(wait) { clearTimeout(st.noteTimer); st.noteTimer = setTimeout(function () { st.noteTimer = null; sendNote(); }, wait); show(); }
+  async function sendNote() {
+    if (st.busyNote) { st.againNote = true; return; }
+    var un = fields().filter(unsent); if (!un.length) { show(); return; }
+    st.busyNote = true; show();
+    try {
+      var form = st.page.form, want = {};
+      fields().forEach(function (e) { want[e.name] = e.value; });
+      var now = await readNote();
+      if (now.signed) { st.err = 'This note is signed now, so it can\'t change. What you typed is kept on this computer.'; return; }
+      var moved = Object.keys(want).filter(function (k) { return norm(now[k]) !== norm(st.sent[k]) && norm(now[k]) !== norm(want[k]); });
+      if (moved.length) { moved.forEach(function (k) { yellow(field(k), { v: want[k], b: st.sent[k] }, 'changed', Date.now(), now[k]); }); st.err = 'Someone changed this note after you opened it. See the yellow box.'; return; }
+      if (Object.keys(want).every(function (k) { return norm(now[k]) === norm(want[k]); })) {
+        Object.keys(want).forEach(function (k) { st.sent[k] = now[k]; forget(k, want[k]); }); st.lastOk = Date.now(); st.err = ''; return;
+      }
+      var fd = new FormData(form);
+      fd.delete('dss'); fd.delete('action');
+      fd.set('origin', location.origin + location.pathname);
+      var r = await fetch(form.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
+      var rt = await r.text();
+      if (!r.ok) throw new Error('status ' + r.status);
+      if (loginPage(r, rt)) throw new Error('signin');
+      var back = await readNote();
+      if (back.signed) { st.err = 'The note shows as signed. Tell Mendy.'; return; }
+      var bad = Object.keys(want).filter(function (k) { return norm(back[k]) !== norm(want[k]); });
+      Object.keys(want).forEach(function (k) { if (bad.indexOf(k) < 0) { st.sent[k] = back[k]; forget(k, want[k]); } });
+      if (bad.length) throw new Error('readback');
+      st.lastOk = Date.now(); st.err = '';
+    } catch (e) {
+      st.err = e.message === 'signin' ? 'LightningStep signed you out, so this didn\'t save. It is kept on this computer: sign in, open this note again, and it goes back in by itself.'
+        : 'This didn\'t save (' + e.message + '). It is kept on this computer. Click in the box and out again to retry.';
+      fields().filter(unsent).forEach(remember);
+    } finally {
+      st.busyNote = false; show();
+      if (st.againNote) { st.againNote = false; if (fields().some(unsent)) queueNote(500); }
+    }
+  }
+
+  // ---------- events ----------
+  function onFocus(e) { if (isOurs(e.target)) known(e.target); }
+  function onInput(e) {
+    var el = e.target; if (!isOurs(el)) return;
+    remember(el);
+    if (st.page.kind === 'gn') { queueNote(PAUSE_NOTE); return; }
+    clearTimeout(st.timers[el.name]);
+    st.timers[el.name] = setTimeout(function () { send(el); }, PAUSE);
+    show();
+  }
+  function onBlur(e) {
+    var el = e.target; if (!isOurs(el)) return;
+    if (st.page.kind === 'gn') { if (unsent(el)) queueNote(200); return; }
+    clearTimeout(st.timers[el.name]);
+    // LightningStep's own change event goes out on click-out; send() only steps in if it didn't.
+    setTimeout(function () { if (unsent(el)) send(el); }, 400);
+  }
+  function onLeave(e) {
+    if (!st.page || Date.now() - st.submitting < 8000) return;
+    var un = fields().filter(unsent);
+    if (!un.length && !st.busyNote && !Object.keys(st.flight).length) return;
+    un.forEach(function (el) { remember(el); if (st.page.kind === 'au') send(el); });
+    if (st.page.kind === 'gn' && un.length) sendNote();
+    e.preventDefault(); e.returnValue = '';
+    return '';
+  }
+
+  // ---------- status ----------
+  function show() {
+    if (!st.page || !document.body) return;
+    var el = $id('lskw-status');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'lskw-status';
+      el.style.cssText = 'position:fixed;left:14px;bottom:14px;z-index:2147483646;max-width:min(440px,60vw);padding:8px 12px;border-radius:10px;font:600 14px/1.3 system-ui,"Segoe UI",sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.2);display:none';
+      document.body.appendChild(el);
+    }
+    var un = fields().filter(unsent).length, fl = Object.keys(st.flight).length || st.busyNote;
+    var t, bg = '#ecfdf5', col = '#065f46';
+    if (st.err) { t = '⚠ ' + st.err; bg = '#fef2f2'; col = '#991b1b'; }
+    else if (fl) { t = 'Saving to LightningStep…'; bg = '#eff6ff'; col = '#1e40af'; }
+    else if (un) { t = 'Typing… it saves when you pause.'; bg = '#fffbeb'; col = '#92400e'; }
+    else if (st.lastOk) { t = '✓ Saved to LightningStep at ' + t12(st.lastOk) + (st.page.kind === 'gn' ? ' (not signed).' : '.') + (st.restored ? ' What you typed earlier is back in.' : ''); }
+    else { el.style.display = 'none'; return; }
+    var svc = document.querySelector('#frmprognote [name=service_id]');
+    var hint = st.page.model === 'prognote' && svc && !svc.value ? '<div style="font-weight:400;margin-top:3px">Your writing saves by itself. To finish the note, pick the Service: that turns on Save.</div>' : '';
+    el.style.display = ''; el.style.background = bg; el.style.color = col; el.innerHTML = esc(t) + hint;
+  }
+
+  // ---------- coming back to the page ----------
+  function yellow(el, x, why, when, theirs) {
+    if (!el || !el.parentNode) return;
+    var id = 'lskw-y-' + el.name.replace(/[^a-z0-9_-]/gi, '_'), old = $id(id); if (old) old.remove();
+    var b = document.createElement('div'); b.id = id; b.className = 'lskw-box';
+    b.style.cssText = 'margin:6px 0;padding:8px 10px;border-radius:8px;background:#fef9c3;border:2px solid #ca8a04;color:#713f12;font:14px/1.35 system-ui,"Segoe UI",sans-serif';
+    var msg = why === 'locked' ? '<b>This is signed now, so what you typed here on ' + esc(t12(when)) + ' can\'t go in.</b> Here it is, to copy:'
+      : '<b>What you typed here at ' + esc(t12(when)) + ' didn\'t reach LightningStep, and this box has changed since.</b> Nothing was written over. Yours:';
+    b.innerHTML = msg + '<textarea readonly rows="3" style="display:block;width:100%;box-sizing:border-box;margin:6px 0;font:inherit;background:#fff">' + esc(x.v) + '</textarea>' +
+      (why === 'locked' ? '' : '<button type="button" data-kw="mine" style="padding:4px 10px;border-radius:6px;border:0;background:#b45309;color:#fff;cursor:pointer;margin-right:6px">Put mine back</button>') +
+      '<button type="button" data-kw="keep" style="padding:4px 10px;border-radius:6px;border:1px solid #713f12;background:#fff;cursor:pointer">' + (why === 'locked' ? 'Done' : 'Keep this one') + '</button>';
+    el.parentNode.insertBefore(b, el);
+    var mine = b.querySelector('[data-kw="mine"]');
+    if (mine) mine.onclick = function () {
+      if (theirs !== undefined) st.sent[el.name] = theirs; else st.sent[el.name] = el.value;
+      el.value = x.v; b.remove(); st.err = ''; remember(el); send(el);
+    };
+    b.querySelector('[data-kw="keep"]').onclick = function () {
+      if (theirs !== undefined) { st.sent[el.name] = theirs; el.value = theirs; }
+      var c = loadCopy(); if (c && c.f[el.name]) { delete c.f[el.name]; putCopy(c); }
+      b.remove(); st.err = ''; show();
+    };
+  }
+  function restore() {
+    var c = loadCopy(); if (!c) return;
+    var put = [];
+    Object.keys(c.f).forEach(function (name) {
+      var x = c.f[name], el = null;
+      (st.page.kind === 'gn' ? [].slice.call(st.page.form.querySelectorAll('[name="' + name + '"]')) : [].slice.call(document.querySelectorAll('[name="' + name + '"]'))).forEach(function (e) { if (!el && /^(TEXTAREA|INPUT)$/.test(e.tagName)) el = e; });
+      if (!el) return;
+      if (norm(el.value) === norm(x.v)) { delete c.f[name]; return; }
+      if (el.disabled || el.readOnly) { yellow(el, x, 'locked', c.t); return; }
+      if (norm(el.value) === norm(x.b)) { known(el); el.value = x.v; put.push(el); return; }
+      known(el); yellow(el, x, 'changed', c.t);
+    });
+    putCopy(c);
+    if (put.length) {
+      st.restored = put.length;
+      put.forEach(remember);
+      if (st.page.kind === 'gn') queueNote(300); else put.forEach(send);
+    }
+    show();
+  }
+
+  // ---------- pick up where you left off ----------
+  function openItems() {
+    var out = [], keys = [];
+    try { for (var i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (e) { return out; }
+    keys.forEach(function (k) {
+      var c; try { c = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return; }
+      if (k.indexOf(PFX + st.uid + '|') === 0) {
+        if (!c || !c.f || !Object.keys(c.f).length || Date.now() - (c.t || 0) > KEEP_MS) { try { localStorage.removeItem(k); } catch (e2) {} return; }
+        if (st.page && c.path === st.page.path) return;
+        out.push({ href: c.path, text: [c.label, c.who, usShort(c.date)].filter(Boolean).join(', ') + ' (typed ' + t12(c.t) + ')' });
+      }
+      var m = k.match(/^lsca-rescue\|(\d+)\|(\d{4}-\d{2}-\d{2})\|(PHP|IOP)$/);
+      if (m && m[1] === st.uid) {
+        if (!c || !c.dirty || Date.now() - (c._at || 0) > KEEP_MS) { try { localStorage.removeItem(k); } catch (e3) {} return; }
+        try { if (sessionStorage.getItem('lsca-draft|' + m[2] + '|' + m[3]) != null) return; } catch (e4) {} // this tab has it: its panel saves it
+        out.push({ ca: [m[2], m[3]], text: m[3] + ' group notes for ' + usShort(m[2]) + ' ("for C.A." step 2, typed ' + t12(c._at) + ')' });
+      }
+    });
+    return out;
+  }
+  function pickupBar() {
+    if ($id('lskw-bar') || !document.body) return;
+    try { if (Date.now() - Number(sessionStorage.getItem('lskw-later') || 0) < 1800000) return; } catch (e) {}
+    var items = openItems(); if (!items.length) return;
+    var b = document.createElement('div'); b.id = 'lskw-bar';
+    b.style.cssText = 'position:relative;z-index:2147483644;background:#fef3c7;color:#78350f;border-bottom:3px solid #d97706;padding:9px 16px;font:600 15px/1.4 system-ui,"Segoe UI",sans-serif';
+    b.innerHTML = '<span>Pick up where you left off: what you typed here hasn\'t reached LightningStep yet. Open it and it goes in by itself.</span> ' +
+      items.map(function (x, i) { return x.href ? '<a href="' + esc(x.href) + '" style="color:#1d4ed8;text-decoration:underline;margin-left:10px">' + esc(x.text) + '</a>'
+        : '<button type="button" data-kwca="' + i + '" style="margin-left:10px;padding:3px 10px;border-radius:6px;border:0;background:#9333ea;color:#fff;cursor:pointer">' + esc(x.text) + '</button>'; }).join('') +
+      ' <button type="button" id="lskw-later" style="margin-left:12px;padding:3px 10px;border-radius:6px;border:1px solid #78350f;background:#fff;cursor:pointer">Not now</button>';
+    document.body.insertBefore(b, document.body.firstChild);
+    $id('lskw-later').onclick = function () { try { sessionStorage.setItem('lskw-later', String(Date.now())); } catch (e) {} b.remove(); };
+    [].forEach.call(b.querySelectorAll('[data-kwca]'), function (k) {
+      k.onclick = function () { var x = items[Number(k.getAttribute('data-kwca'))]; b.remove(); try { if (typeof CA !== 'undefined' && CA.openAt) CA.openAt(x.ca[0], x.ca[1]); } catch (e) {} };
+    });
+  }
+
+  function start() {
+    if (location.hostname !== 'chtc.lightningstep.com') return;
+    if (document.documentElement.getAttribute('data-lskw')) return; // LS Forms and C.A. Tools on one computer: once
+    document.documentElement.setAttribute('data-lskw', '1');
+    if (!document.querySelector('meta[name="csrf-token"]') || /^\/(auth|login|password|logout|session)/i.test(location.pathname)) return;
+    watchXhr();
+    st.page = pageInfo();
+    if (st.page) {
+      fields().forEach(known);
+      document.addEventListener('focusin', onFocus, true);
+      document.addEventListener('input', onInput, true);
+      document.addEventListener('focusout', onBlur, true);
+      window.addEventListener('beforeunload', onLeave);
+      document.addEventListener('submit', function (e) { if (st.page && e.target === st.page.form) st.submitting = Date.now(); }, true);
+      document.addEventListener('click', function (e) {
+        var b = e.target && e.target.closest ? e.target.closest('button, input[type=submit], a') : null;
+        if (b && /^\W*save\b/i.test(String(b.innerText || b.value || '').trim())) st.submitting = Date.now();
+      }, true);
+      var svc = document.querySelector('#frmprognote [name=service_id]'); if (svc) svc.addEventListener('change', show);
+    }
+    readUid().then(function (u) {
+      st.uid = u; if (!u) return;
+      if (st.page) {
+        if (st.pending) { st.pending = false; fields().filter(unsent).forEach(remember); }
+        setTimeout(restore, 1500);
+      }
+      setTimeout(pickupBar, 1800);
+    });
+  }
+  return { start: start, _t: { pageInfo: pageInfo, openItems: openItems, norm: norm } };
 })();
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1452,11 +1858,12 @@ if (document.querySelector('meta[name="csrf-token"]') && !/^\/(login|password|se
       document.body.appendChild(b);
     }
     var st = document.createElement('style');
-    st.textContent = '@media print{#lsca,#lsca-bar,#lsca-btn{display:none!important}}';
+    st.textContent = '@media print{#lsca,#lsca-bar,#lsca-btn,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
     document.head.appendChild(st);
   }, 1200);
   try { DG.hook(); } catch (e) {}
   setTimeout(function () { try { DG.sessionPage(); } catch (e) {} }, 800);
 }
 try { CA.pageHook(); } catch (e) {}
+try { KW.start(); } catch (e) {}
 })();

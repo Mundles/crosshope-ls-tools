@@ -1,7 +1,7 @@
 """Runs the real LS Forms / C.A. Tools userscripts against a fake LightningStep (made-up patients, no real data),
 so the C.A. and Review & sign panels can be clicked through end to end and photographed for the cheat sheet.
 Every LightningStep call the script makes is answered here from an in-memory state."""
-import json, re, sys, urllib.parse
+import json, re, sys, urllib.parse, html as _html
 from playwright.sync_api import sync_playwright
 
 import os
@@ -32,6 +32,36 @@ S = {'marks': {p['cid']: 0 for p in P}, 'notes': {}, 'next_note': 7001, 'sess': 
 OBJ = {1: [(301, 'Client will use two coping skills when the urge to use comes up.'), (302, 'Client will attend one support meeting each week.')],
        2: [(311, 'Client will name three relapse triggers.')], 3: [], 4: [(321, 'Client will practice one grounding skill daily.')]}
 for _p in P: OBJ.setdefault(_p['cid'], [])
+# 2.6.0: individual notes (LightningStep's own page, which saves each box by itself on change) and test switches.
+S.update({'prog': {}, 'next_prog': 8101, 'au_mode': '', 'gn_fail': False})
+
+def _first_last(cid):
+    p = [x for x in P if x['cid'] == cid][0]
+    last, first = [x.strip() for x in p['name'].split(',')]
+    return first, last
+
+def prognote_html(pid):
+    # Shaped like the live page (seen 10 Dec 2026 on note 1796): form #frmprognote, #tablename/#doc_id/#listtype,
+    # Data/Assessment/Plan textareas with class "au" that LightningStep saves on change (POST /ice/autoupdateform,
+    # urlencoded like jQuery), Save greyed until a Service is picked, and the "Unauthorized." answer -> alert + reload.
+    n = S['prog'][pid]; first, last = _first_last(n['cid'])
+    lock = ' disabled' if n['signed'] else ''
+    svc = ''.join('<option value="%s"%s>%s</option>' % (v, ' selected' if n['svc'] == v else '', t) for v, t in [('', '-- Please select --'), ('39', '90832 Psychotherapy 30 min')])
+    ta = lambda nm: '<div><label>%s:</label><textarea class="form-control locker au" name="%s" id="%s" rows="3"%s>%s</textarea></div>' % (nm.title(), nm, nm, lock, _html.escape(n[nm]))
+    js = ('<script>(function(){document.body.addEventListener("change",function(e){var t=e.target;if(!t.matches||!t.matches(".au"))return;'
+          'var x=new XMLHttpRequest();x.open("POST","/ice/autoupdateform");x.setRequestHeader("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");'
+          'x.onload=function(){if(x.responseText==="Unauthorized."){alert("You have been timed out due to inactivity and must login again.");location.reload();}};'
+          'x.send("tablename=prognotes&listtype=listnote&doc_id=PID&updatelist=false&fieldname="+encodeURIComponent(t.name)+"&fieldval="+encodeURIComponent(t.value).replace(/%20/g,"+")+"&_token=mocktoken");});'
+          'document.getElementById("service_id").addEventListener("change",function(){var on=!!this.value;document.getElementById("btnmainfrmsubmit").disabled=!on;document.getElementById("svcmsg").textContent=on?"":"You must select a service in order to save";});})();</script>').replace('PID', str(pid))
+    inner = ('<h3>Individual Session Progress Note for %s %s</h3>'
+             '<form id="frmprognote" method="post" action="https://chtc.lightningstep.com/prognote/%d">'
+             '<input type="hidden" name="_token" value="mocktoken"><input type="hidden" id="tablename" name="tablename" value="prognotes">'
+             '<input type="hidden" id="doc_id" name="doc_id" value="%d"><input type="hidden" id="listtype" value="note"><input type="hidden" name="client_id" value="%d">'
+             '<input type="date" name="chosen_date" value="%s"><select name="service_id" id="service_id">%s</select>%s%s%s'
+             '<div id="svcmsg" style="color:#b91c1c">%s</div><button type="submit" id="btnmainfrmsubmit"%s>Save</button></form>') % (
+             first, last, pid, pid, n['cid'], TODAY, svc, ta('data'), ta('assessment'), ta('plan'),
+             '' if n['svc'] else 'You must select a service in order to save', '' if n['svc'] else ' disabled')
+    return page_html('Progress Note', inner + js)
 
 def body_params(req):
     ct = req.headers.get('content-type', '')
@@ -108,6 +138,10 @@ def handle(route, req):
     if path == '/dsschecks/getunsigned/218':
         rows = [{'modelname': 'groupnote', 'title': 'Group Note', 'doc_id': nid, 'agedays': n.get('age', 0)} for nid, n in S['notes'].items() if not n['signed'] and not n.get('eie')]
         rows.append({'modelname': 'formdata', 'title': 'Biopsychosocial Assessment AR', 'doc_id': 1, 'agedays': 1})
+        for pid, n in S['prog'].items():
+            if not n['signed']:
+                f, l = _first_last(n['cid'])
+                rows.append({'modelname': 'prognote', 'title': 'Individual Note', 'doc_id': pid, 'agedays': 0, 'datedoc': TODAY[5:7] + '/' + TODAY[8:10] + '/' + TODAY[:4], 'fname': f, 'lname': l})
         return J({'data': rows})
     if path == '/attendance/enrolleddatatable':
         return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': PNAME, 'program': "<select><option value='%s' selected>%s</option></select>" % (PSVC, PROG)}
@@ -154,7 +188,9 @@ def handle(route, req):
     m = re.match(r'^/groupnote/(\d+)/edit$', path)
     if m: return H(groupnote_html(int(m.group(1))))
     m = re.match(r'^/groupnote/(\d+)$', path)
+    if m and req.method == 'POST' and S.get('gn_fail'): return route.fulfill(status=500, content_type='text/html', body='<html>Server error</html>')
     if m and req.method == 'POST':
+        S.setdefault('gn_posts', []).append({k: v for k, v in prm.items() if k != '_token'})
         n = S['notes'][int(m.group(1))]
         n.setdefault('posted_svc', []).append(prm.get('service_id'))  # the real form sends service_id as a hidden field
         if not n['signed']:
@@ -170,6 +206,23 @@ def handle(route, req):
     if path == '/home/census':
         return J({'data': [{'client_id': p['cid'], 'inquiry_id': p['inq'], 'lnamefname': p['name'], 'location': 'Cross Hope'} for p in P]})
     if path == '/admission/getadmissionsdatatable': return J({'data': [{'dateadmission': '2026-11-01', 'status': 'Admitted'}]})
+    m = re.match(r'^/prognote/(\d+)/edit$', path)
+    if m and int(m.group(1)) in S['prog']: return H(prognote_html(int(m.group(1))))
+    if path == '/ice/autoupdateform' and req.method == 'POST':
+        S.setdefault('au_calls', []).append((prm.get('fieldname'), prm.get('fieldval'), S.get('au_mode', '')))
+        mode = S.get('au_mode', '')
+        if mode == 'unauth': return route.fulfill(status=200, content_type='text/html', body='Unauthorized.')
+        if mode == '500': return route.fulfill(status=500, content_type='text/html', body='error')
+        n = S['prog'].get(int(prm.get('doc_id') or 0))
+        if n is not None and not n['signed'] and prm.get('fieldname') in ('data', 'assessment', 'plan'): n[prm['fieldname']] = prm.get('fieldval', '')
+        return route.fulfill(status=200, content_type='text/html', body='')
+    m = re.match(r'^/listnote/(\d+)/create/prognote/edit$', path)
+    if m:  # LightningStep makes the draft and sends the browser to it
+        pid = S['next_prog']; S['next_prog'] += 1
+        S['prog'][pid] = {'cid': int(m.group(1)), 'data': '', 'assessment': '', 'plan': '', 'svc': '', 'signed': False}
+        # (Live LightningStep redirects to /prognote/<id>/edit. A redirect answered from a Playwright route isn't routed
+        # again in a new tab, so the practice copy answers with the note's page and moves the address there.)
+        return H(prognote_html(pid).replace('<head>', '<head><script>history.replaceState(null, "", "/prognote/%d/edit");</script>' % pid, 1))
     m = re.match(r'^/client/index/(\d+)$', path)
     if m: return H('<a href="/listnote/%s/create/prognote/edit?episodeId=9%s">New note</a>' % (m.group(1), m.group(1)))
     if req.method == 'POST': return J({'data': []})

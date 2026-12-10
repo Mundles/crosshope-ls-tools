@@ -16,6 +16,10 @@ people (19 with `MANY=1`, a full PHP day), so the C.A. panel and Review & sign c
 | `flow_ga_msg` (`MANY=1 PROG=PHP`) | Group attendance on a 19-person day: a mark at the bottom of the list answers in a message that stays in view (2.5.8; Review & sign's message is sticky the same way) |
 | `flow_conflict` (`MANY=1 PROG=PHP`) | Overwrite guard (2.5.9): someone else changes two notes and the topic; the next click-out doesn't overwrite them, yellow boxes say whose login and when; Keep mine replaces, Load their version loads |
 | `flow_race` | Two people at once (2.5.9): Group attendance and C.A. step 1 re-check live marks before saving (no second mark, yellow warning); Review & sign warns on a note changed in the last 15 minutes |
+| `flow_kw_note` | LightningStep's own Individual Note page (2.6.0): a box saves when she pauses (no click-out, Save or Service); leaving with a box not taken asks first and keeps it; "Pick up where you left off" on the next page opens the note and it goes in; signed out ("Unauthorized.", alert, reload) it comes back after sign-in; a box changed meanwhile gets the yellow box, nothing written over; the Service hint. Run with both scripts too: one status, once |
+| `flow_kw_group` | LightningStep's own group note page (2.6.0): typing saves the note the way Save does, never signing even with Sign and Lock ticked; someone else's newer change is never written over (yellow box, Put mine back) |
+| `flow_kw_rescue` | The C.A.'s step 2 writing that hadn't reached LightningStep when the tab closed (2.6.0): a new tab shows "Pick up where you left off"; its button opens that day's group and the writing saves |
+| `flow_kw_step3` | Step 3 lists the individual notes still open on this login (2.6.0): written (pick the Service) or blank |
 | `flow_ca` | Screenshots of the whole C.A. run, no checks |
 | `guide_shots` | The pictures for the C.A. guide (run once with `SCRIPTS=ca/ca-tools.user.js`, once with `SCRIPTS=ls-forms.user.js`); see `tools/guide/` |
 
