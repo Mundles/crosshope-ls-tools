@@ -3194,7 +3194,10 @@ var KW = (function () {
     known(el);
     var c = loadCopy() || { v: 1, path: st.page.path, kind: st.page.kind, label: st.page.label, who: st.page.who, date: st.page.date, f: {} };
     if (!unsent(el)) delete c.f[el.name];
-    else c.f[el.name] = { v: el.value, b: c.f[el.name] ? c.f[el.name].b : st.base[el.name] };
+    // b = what LightningStep had for this box as far as this page knows (its last confirmed save, or the page as it
+    // loaded). Coming back, a box still showing b is put back silently; anything else gets the yellow box. (Live test
+    // 10 Dec: b was the page-load value, so a box that had saved part of the text came back as "changed since".)
+    else c.f[el.name] = { v: el.value, b: st.sent[el.name] };
     c.t = Date.now(); putCopy(c);
   }
   function forget(name, val) { if (!st.uid) return; var c = loadCopy(); if (c && c.f[name] && norm(c.f[name].v) === norm(val)) { delete c.f[name]; putCopy(c); } }

@@ -22,9 +22,11 @@ def steps(pg):
     pg.wait_for_timeout(4000)
     R['pause_saved'] = S['prog'][N]['data']
     R['status1'] = pg.inner_text('#lskw-status')
-    # 2) LightningStep doesn't take the box (server error) and she leaves at once, cursor still in it
+    # 2) part of a box saves, then LightningStep stops taking it (server error) and she leaves at once, cursor still in it
+    pg.click('#assessment'); pg.keyboard.type('TEST assessment typed,'); pg.wait_for_timeout(3500)
+    R['assess_part'] = S['prog'][N]['assessment']
     S['au_mode'] = '500'
-    pg.click('#assessment'); pg.keyboard.type('TEST assessment typed, then left the page.')
+    pg.keyboard.type(' then left the page.')
     pg.goto('https://chtc.lightningstep.com/home'); pg.wait_for_timeout(300); inject(pg); pg.wait_for_timeout(3500)
     R['dialogs_after_leave'] = list(dialogs)
     R['assess_after_leave'] = S['prog'][N]['assessment']
@@ -35,6 +37,7 @@ def steps(pg):
     R['assess_after_pickup'] = S['prog'][N]['assessment']
     R['box_after_pickup'] = pg.eval_on_selector('#assessment', 'e=>e.value')
     R['status3'] = pg.inner_text('#lskw-status')
+    R['yellow_after_pickup'] = pg.inner_text('.lskw-box') if pg.query_selector('.lskw-box') else ''
     # 4) signed out: LightningStep answers "Unauthorized.", alerts and reloads the page; the copy survives
     S['au_mode'] = 'unauth'
     pg.click('#plan'); pg.keyboard.type('TEST plan typed when the sign-in had expired.')
@@ -69,7 +72,9 @@ def verify(S, errs):
     if R.get('pause_saved') != 'TEST data typed, then a pause.': bad.append('pause did not save: %r' % R.get('pause_saved'))
     if 'Saved to LightningStep' not in R.get('status1', ''): bad.append('status1 %r' % R.get('status1'))
     if 'beforeunload' not in R.get('dialogs_after_leave', []): bad.append('no leave warning %r' % R.get('dialogs_after_leave'))
-    if R.get('assess_after_leave'): bad.append('assessment saved during the failure?')
+    if R.get('assess_part') != 'TEST assessment typed,': bad.append('first part not saved %r' % R.get('assess_part'))
+    if R.get('assess_after_leave') != 'TEST assessment typed,': bad.append('assessment changed during the failure? %r' % R.get('assess_after_leave'))
+    if R.get('yellow_after_pickup'): bad.append('yellow box after a partial save: %r' % R.get('yellow_after_pickup'))
     if 'Individual note' not in R.get('bar', '') or 'Demo W.' not in R.get('bar', ''): bad.append('pick-up bar %r' % R.get('bar'))
     if R.get('assess_after_pickup') != 'TEST assessment typed, then left the page.': bad.append('pick-up did not save: %r' % R.get('assess_after_pickup'))
     if R.get('plan_unauth'): bad.append('plan saved while signed out?')
