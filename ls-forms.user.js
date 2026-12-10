@@ -3416,7 +3416,7 @@ var KW = (function () {
     b.style.cssText = 'position:relative;z-index:2147483644;background:#fef3c7;color:#78350f;border-bottom:3px solid #d97706;padding:9px 16px;font:600 15px/1.4 system-ui,"Segoe UI",sans-serif';
     // 2.6.0 (live test): each item is its own button-like link on its own line, so a wrapped line can't put a click on
     // "Not now" (seen 10 Dec in the built-in browser at 800 px wide).
-    var pill = 'display:inline-block;white-space:nowrap;margin:6px 10px 0 0;padding:4px 12px;border-radius:8px;text-decoration:none;cursor:pointer;font:600 14px system-ui,"Segoe UI",sans-serif;';
+    var pill = 'display:inline-block;white-space:nowrap;margin:6px 10px 0 0;padding:4px 12px;border-radius:8px;text-decoration:none;cursor:pointer;font:600 14px system-ui,\'Segoe UI\',sans-serif;';
     b.innerHTML = '<div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between"><div><div>Pick up where you left off: what you typed here hasn\'t reached LightningStep yet. Open it and it goes in by itself.</div>' +
       items.map(function (x, i) { return '<div>' + (x.href ? '<a href="' + esc(x.href) + '" style="' + pill + 'background:#1d4ed8;color:#fff">Open: ' + esc(x.text) + '</a>'
         : '<button type="button" data-kwca="' + i + '" style="' + pill + 'border:0;background:#9333ea;color:#fff">Open: ' + esc(x.text) + '</button>') + '</div>'; }).join('') +
