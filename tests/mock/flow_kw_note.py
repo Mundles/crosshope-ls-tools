@@ -45,7 +45,9 @@ def steps(pg):
     R['plan_unauth'] = S['prog'][N]['plan']
     R['plan_box_after_reload'] = pg.eval_on_selector('#plan', 'e=>e.value')
     S['au_mode'] = ''
-    inject(pg); pg.wait_for_timeout(5000)
+    # (2.6.1) the reload that follows a refusal doesn't send again by itself; she signs in again, then opens the note
+    goto(pg, 'https://chtc.lightningstep.com/auth/login')
+    goto(pg, 'https://chtc.lightningstep.com/prognote/%d/edit' % N); pg.wait_for_timeout(3000)
     R['plan_after_signin'] = S['prog'][N]['plan']
     # 5) the box changed meanwhile: yellow box, nothing written over; Put mine back
     S['au_mode'] = '500'

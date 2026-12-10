@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.6.0
+// @version      2.6.1
 // @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
@@ -1469,6 +1469,13 @@ var KW = (function () {
     c.t = Date.now(); putCopy(c);
   }
   function forget(name, val) { if (!st.uid) return; var c = loadCopy(); if (c && c.f[name] && norm(c.f[name].v) === norm(val)) { delete c.f[name]; putCopy(c); } }
+  // 2.6.1: LightningStep answers a box save with "Unauthorized." and then shows its own alert and reloads the page. If the
+  // reloaded page still opens (signed in after all, or the box refused for another reason), putting the text back and
+  // sending it at once started the alert and reload again, over and over (seen 10 Dec, Playwright test on note 1796: 9
+  // times). After a refusal this tab remembers it for 2 minutes; the next put-back waits for her click instead.
+  function tryKey() { return 'lskw-try|' + (st.page ? st.page.path : ''); }
+  function refusedLately() { try { var t = Number(sessionStorage.getItem(tryKey()) || 0); return !!t && Date.now() - t < 120000; } catch (e) { return false; } }
+  function markRefused(on) { try { if (on) sessionStorage.setItem(tryKey(), String(Date.now())); else sessionStorage.removeItem(tryKey()); } catch (e) {} }
 
   // ---------- sending ----------
   // LightningStep's own box save, watched where it goes out (it runs through XMLHttpRequest via jQuery).
@@ -1497,8 +1504,9 @@ var KW = (function () {
   function done(name, val, ok, status, txt) {
     if (ok) {
       st.sent[name] = val; delete st.asked[name]; st.lastOk = Date.now(); st.err = '';
-      forget(name, val);
+      forget(name, val); markRefused(false);
     } else {
+      if (txt === 'Unauthorized.' || status === 401 || status === 419) markRefused(true);
       st.err = txt === 'Unauthorized.' || status === 401 || status === 419
         ? 'LightningStep signed you out, so the last box didn\'t save. It is kept on this computer: sign in, open this page again, and it goes back in by itself.'
         : 'A box didn\'t save (LightningStep answered ' + (status || 'nothing') + '). It is kept on this computer. Click in the box and out again to retry.';
@@ -1556,8 +1564,9 @@ var KW = (function () {
       var bad = Object.keys(want).filter(function (k) { return norm(back[k]) !== norm(want[k]); });
       Object.keys(want).forEach(function (k) { if (bad.indexOf(k) < 0) { st.sent[k] = back[k]; forget(k, want[k]); } });
       if (bad.length) throw new Error('readback');
-      st.lastOk = Date.now(); st.err = '';
+      st.lastOk = Date.now(); st.err = ''; markRefused(false);
     } catch (e) {
+      if (e.message === 'signin') markRefused(true);
       st.err = e.message === 'signin' ? 'LightningStep signed you out, so this didn\'t save. It is kept on this computer: sign in, open this note again, and it goes back in by itself.'
         : 'This didn\'t save (' + e.message + '). It is kept on this computer. Click in the box and out again to retry.';
       fields().filter(unsent).forEach(remember);
@@ -1622,6 +1631,7 @@ var KW = (function () {
     var b = document.createElement('div'); b.id = id; b.className = 'lskw-box';
     b.style.cssText = 'margin:6px 0;padding:8px 10px;border-radius:8px;background:#fef9c3;border:2px solid #ca8a04;color:#713f12;font:14px/1.35 system-ui,"Segoe UI",sans-serif';
     var msg = why === 'locked' ? '<b>This is signed now, so what you typed here on ' + esc(t12(when)) + ' can\'t go in.</b> Here it is, to copy:'
+      : why === 'refused' ? '<b>What you typed here at ' + esc(t12(when)) + ' didn\'t save: LightningStep refused it a moment ago (signed out?).</b> Sign in again if it asks, then click Put mine back. Yours:'
       : '<b>What you typed here at ' + esc(t12(when)) + ' didn\'t reach LightningStep, and this box has changed since.</b> Nothing was written over. Yours:';
     b.innerHTML = msg + '<textarea readonly rows="3" style="display:block;width:100%;box-sizing:border-box;margin:6px 0;font:inherit;background:#fff">' + esc(x.v) + '</textarea>' +
       (why === 'locked' ? '' : '<button type="button" data-kw="mine" style="padding:4px 10px;border-radius:6px;border:0;background:#b45309;color:#fff;cursor:pointer;margin-right:6px">Put mine back</button>') +
@@ -1647,7 +1657,7 @@ var KW = (function () {
       if (!el) return;
       if (norm(el.value) === norm(x.v)) { delete c.f[name]; return; }
       if (el.disabled || el.readOnly) { yellow(el, x, 'locked', c.t); return; }
-      if (norm(el.value) === norm(x.b)) { known(el); el.value = x.v; put.push(el); return; }
+      if (norm(el.value) === norm(x.b)) { known(el); if (refusedLately()) { yellow(el, x, 'refused', c.t); return; } el.value = x.v; put.push(el); return; }
       known(el); yellow(el, x, 'changed', c.t);
     });
     putCopy(c);
@@ -1668,7 +1678,7 @@ var KW = (function () {
       if (k.indexOf(PFX + st.uid + '|') === 0) {
         if (!c || !c.f || !Object.keys(c.f).length || Date.now() - (c.t || 0) > KEEP_MS) { try { localStorage.removeItem(k); } catch (e2) {} return; }
         if (st.page && c.path === st.page.path) return;
-        out.push({ href: c.path, text: [c.label, c.who, usShort(c.date)].filter(Boolean).join(', ') + ' (typed ' + t12(c.t) + ')' });
+        out.push({ href: c.path, key: k, text: [c.label, c.who, usShort(c.date)].filter(Boolean).join(', ') + ' (typed ' + t12(c.t) + ')' });
       }
       var m = k.match(/^lsca-rescue\|(\d+)\|(\d{4}-\d{2}-\d{2})\|(PHP|IOP)$/);
       if (m && m[1] === st.uid) {
@@ -1679,10 +1689,31 @@ var KW = (function () {
     });
     return out;
   }
-  function pickupBar() {
+  // 2.6.1: a box sent as the tab closed can still reach LightningStep after the page is gone, so its copy stays
+  // behind (seen 10 Dec, Playwright test: the bar listed a note that already had the text). Before the bar shows, each
+  // listed page (5 at most) is read; a copy whose boxes LightningStep already has is dropped.
+  async function stillOpen(items) {
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      var x = items[i];
+      if (!x.href || i >= 5) { out.push(x); continue; }
+      try {
+        var res = await fetch(x.href, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }), h = await res.text();
+        if (loginPage(res, h)) { out.push(x); continue; }
+        var d = new DOMParser().parseFromString(h, 'text/html'), c = JSON.parse(localStorage.getItem(x.key) || 'null');
+        if (!c || !c.f) continue;
+        var left = Object.keys(c.f).filter(function (n) { var e = d.querySelector('[name="' + n.replace(/"/g, '') + '"]'); return !e || norm(e.value) !== norm(c.f[n].v); });
+        if (!left.length) { localStorage.removeItem(x.key); continue; }
+        out.push(x);
+      } catch (e) { out.push(x); }
+    }
+    return out;
+  }
+  async function pickupBar() {
     if ($id('lskw-bar') || !document.body) return;
     try { if (Date.now() - Number(sessionStorage.getItem('lskw-later') || 0) < 1800000) return; } catch (e) {}
     var items = openItems(); if (!items.length) return;
+    items = await stillOpen(items); if (!items.length || $id('lskw-bar')) return;
     var b = document.createElement('div'); b.id = 'lskw-bar';
     b.style.cssText = 'position:relative;z-index:2147483644;background:#fef3c7;color:#78350f;border-bottom:3px solid #d97706;padding:9px 16px;font:600 15px/1.4 system-ui,"Segoe UI",sans-serif';
     // 2.6.0 (live test): each item is its own button-like link on its own line, so a wrapped line can't put a click on
@@ -1703,7 +1734,12 @@ var KW = (function () {
     if (location.hostname !== 'chtc.lightningstep.com') return;
     if (document.documentElement.getAttribute('data-lskw')) return; // LS Forms and C.A. Tools on one computer: once
     document.documentElement.setAttribute('data-lskw', '1');
-    if (!document.querySelector('meta[name="csrf-token"]') || /^\/(auth|login|password|logout|session)/i.test(location.pathname)) return;
+    if (/^\/(auth|login|password|logout|session)/i.test(location.pathname)) {
+      // 2.6.1: she is signing in again, so a put-back refused before this goes in by itself on the next open.
+      try { Object.keys(sessionStorage).filter(function (k) { return k.indexOf('lskw-try|') === 0; }).forEach(function (k) { sessionStorage.removeItem(k); }); } catch (e) {}
+      return;
+    }
+    if (!document.querySelector('meta[name="csrf-token"]')) return;
     watchXhr();
     st.page = pageInfo();
     if (st.page) {

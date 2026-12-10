@@ -20,6 +20,7 @@ people (19 with `MANY=1`, a full PHP day), so the C.A. panel and Review & sign c
 | `flow_kw_group` | LightningStep's own group note page (2.6.0): typing saves the note the way Save does, never signing even with Sign and Lock ticked; someone else's newer change is never written over (yellow box, Put mine back) |
 | `flow_kw_rescue` | The C.A.'s step 2 writing that hadn't reached LightningStep when the tab closed (2.6.0): a new tab shows "Pick up where you left off"; its button opens that day's group and the writing saves |
 | `flow_kw_step3` | Step 3 lists the individual notes still open on this login (2.6.0): written (pick the Service) or blank |
+| `flow_kw_loop` | Scripts run on every page load (like Tampermonkey). After LightningStep refuses a box ("Unauthorized.", its alert and reload), the reload doesn't send it again by itself (2.6.1: that repeated the alert and reload); a yellow box asks; Put mine back saves it. The Pick up bar drops a copy LightningStep already has |
 | `flow_ca` | Screenshots of the whole C.A. run, no checks |
 | `guide_shots` | The pictures for the C.A. guide (run once with `SCRIPTS=ca/ca-tools.user.js`, once with `SCRIPTS=ls-forms.user.js`); see `tools/guide/` |
 
