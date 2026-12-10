@@ -5,7 +5,9 @@ The clinical assistant's own Tampermonkey script. It puts one button on Lightnin
 **for C.A.** runs the day's PHP or IOP group in three steps:
 1. **Attendance**: Everyone here, **Who wasn't there?** (tap the names), Save attendance.
 2. **Group note**: write the topic, the overall summary and the group text once. They go into every present patient's note, with each patient's participation, own line and treatment plan objectives. Absent patients get the absence line. Notes are saved, never signed.
-3. **Individual notes**: opens each patient's Individual Note, dated for the group's day.
+3. **Individual notes**: opens each patient's Individual Note, dated for the group's day. Below the list, **Still open on this login** shows every individual note not signed yet: blank, no Service yet, or written (2.6.0).
+
+**Since 2.6.0 what she types is kept everywhere:** on the Individual Note (and any form or group note page) each box goes to LightningStep a couple of seconds after she stops typing, leaving the page while a box hasn't gone asks first, and anything that didn't reach LightningStep comes back. A yellow **Pick up where you left off** bar at the top of LightningStep lists it, including step 2 writing that hadn't saved when the tab closed.
 
 Connie reads and signs the notes with **Review & sign** in her full LS Forms script.
 
