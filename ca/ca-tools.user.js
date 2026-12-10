@@ -1608,7 +1608,7 @@ var KW = (function () {
     else if (st.lastOk) { t = '✓ Saved to LightningStep at ' + t12(st.lastOk) + (st.page.kind === 'gn' ? ' (not signed).' : '.') + (st.restored ? ' What you typed earlier is back in.' : ''); }
     else { el.style.display = 'none'; return; }
     var svc = document.querySelector('#frmprognote [name=service_id]');
-    var hint = st.page.model === 'prognote' && svc && !svc.value ? '<div style="font-weight:400;margin-top:3px">Your writing saves by itself. To finish the note, pick the Service: that turns on Save.</div>' : '';
+    var hint = st.page.model === 'prognote' && svc && !svc.value && !st.err ? '<div style="font-weight:400;margin-top:3px">Your writing saves by itself. To finish the note, pick the Service: that turns on Save.</div>' : '';
     el.style.display = ''; el.style.background = bg; el.style.color = col; el.innerHTML = esc(t) + hint;
   }
 
@@ -1682,10 +1682,13 @@ var KW = (function () {
     var items = openItems(); if (!items.length) return;
     var b = document.createElement('div'); b.id = 'lskw-bar';
     b.style.cssText = 'position:relative;z-index:2147483644;background:#fef3c7;color:#78350f;border-bottom:3px solid #d97706;padding:9px 16px;font:600 15px/1.4 system-ui,"Segoe UI",sans-serif';
-    b.innerHTML = '<span>Pick up where you left off: what you typed here hasn\'t reached LightningStep yet. Open it and it goes in by itself.</span> ' +
-      items.map(function (x, i) { return x.href ? '<a href="' + esc(x.href) + '" style="color:#1d4ed8;text-decoration:underline;margin-left:10px">' + esc(x.text) + '</a>'
-        : '<button type="button" data-kwca="' + i + '" style="margin-left:10px;padding:3px 10px;border-radius:6px;border:0;background:#9333ea;color:#fff;cursor:pointer">' + esc(x.text) + '</button>'; }).join('') +
-      ' <button type="button" id="lskw-later" style="margin-left:12px;padding:3px 10px;border-radius:6px;border:1px solid #78350f;background:#fff;cursor:pointer">Not now</button>';
+    // 2.6.0 (live test): each item is its own button-like link on its own line, so a wrapped line can't put a click on
+    // "Not now" (seen 10 Dec in the built-in browser at 800 px wide).
+    var pill = 'display:inline-block;white-space:nowrap;margin:6px 10px 0 0;padding:4px 12px;border-radius:8px;text-decoration:none;cursor:pointer;font:600 14px system-ui,"Segoe UI",sans-serif;';
+    b.innerHTML = '<div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between"><div><div>Pick up where you left off: what you typed here hasn\'t reached LightningStep yet. Open it and it goes in by itself.</div>' +
+      items.map(function (x, i) { return '<div>' + (x.href ? '<a href="' + esc(x.href) + '" style="' + pill + 'background:#1d4ed8;color:#fff">Open: ' + esc(x.text) + '</a>'
+        : '<button type="button" data-kwca="' + i + '" style="' + pill + 'border:0;background:#9333ea;color:#fff">Open: ' + esc(x.text) + '</button>') + '</div>'; }).join('') +
+      '</div><button type="button" id="lskw-later" style="flex:none;padding:4px 12px;border-radius:8px;border:1px solid #78350f;background:#fff;cursor:pointer;font:600 14px system-ui,\'Segoe UI\',sans-serif">Not now</button></div>';
     document.body.insertBefore(b, document.body.firstChild);
     $id('lskw-later').onclick = function () { try { sessionStorage.setItem('lskw-later', String(Date.now())); } catch (e) {} b.remove(); };
     [].forEach.call(b.querySelectorAll('[data-kwca]'), function (k) {
