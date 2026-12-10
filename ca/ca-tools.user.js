@@ -503,10 +503,16 @@ var CA = (function () {
   // (localStorage, 7 days); a new tab opening the same day and group takes it up and saves it (the 2.5.10 resume, with
   // its overwrite guard). It is removed as soon as everything is saved. "Pick up where you left off" lists it.
   function rescueKey() { return 'lsca-rescue|' + (st.uid || '') + '|' + st.date + '|' + st.program; }
+  // 2.6.1 review: a tab that still has the day open (its box on screen, something unsaved) says so every 5 seconds, and
+  // says goodbye when it closes; another tab takes up its rescue copy only when that tab has gone quiet for 15 seconds.
+  function aliveKey() { return 'lsca-alive|' + (st.uid || '') + '|' + st.date + '|' + st.program; }
+  function otherTabAlive() { try { var a = Number(localStorage.getItem(aliveKey()) || 0); return !!a && Date.now() - a < 15000; } catch (e) { return false; } }
+  setInterval(function () { try { if ($id('lsca') && st.uid && st.date && st.program && sessionStorage.getItem(draftKey()) != null && draft().dirty) localStorage.setItem(aliveKey(), String(Date.now())); } catch (e) {} }, 5000);
+  window.addEventListener('pagehide', function () { try { if (st.uid && st.date && st.program && sessionStorage.getItem(draftKey()) != null) localStorage.removeItem(aliveKey()); } catch (e) {} });
   function draft() {
     try {
       var s = sessionStorage.getItem(draftKey());
-      if (s == null && st.uid) {
+      if (s == null && st.uid && !otherTabAlive()) {
         var r = localStorage.getItem(rescueKey()), o = r ? JSON.parse(r) : null;
         if (o && o.dirty && Date.now() - (o._at || 0) < 7 * 86400000) { s = r; sessionStorage.setItem(draftKey(), r); }
       }
@@ -1371,6 +1377,7 @@ var CA = (function () {
   }
   // 2.6.0: "Pick up where you left off" opens the panel at the day and group whose writing didn't all save.
   async function openAt(date, program) {
+    if ($id('lsca')) return open(); // 2.6.1 review: the box is already open; it isn't moved to another day under her
     var uid = await readUid();
     try { sessionStorage.setItem(PANEL_KEY, JSON.stringify({ date: date, program: program, step: 2, at: Date.now(), day: A.todayCT(), tab: tabName(), uid: uid })); } catch (e) {}
     try { localStorage.setItem('lsca-program', program); } catch (e) {}
@@ -1411,16 +1418,18 @@ var KW = (function () {
   var norm = function (t) { return String(t == null ? '' : t).replace(/\r\n?/g, '\n').trim(); };
   var t12 = function (ms) { var d = new Date(ms), h = d.getHours(); return (h % 12 || 12) + ':' + ('0' + d.getMinutes()).slice(-2) + ' ' + (h < 12 ? 'AM' : 'PM'); };
   var usShort = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[2] + '/' + m[3] : ''; };
-  var st = { uid: '', page: null, sent: {}, base: {}, timers: {}, flight: {}, asked: {}, err: '', lastOk: 0, submitting: 0, pending: false, restored: 0, busyNote: false, againNote: false, noteTimer: null };
+  // ready: false until what was kept from an earlier visit has been looked at (restore). Until then nothing she types
+  // is written over the kept copy (2.6.1 review: typing in the first 1.5 seconds erased it).
+  var st = { uid: '', page: null, ready: false, sent: {}, base: {}, timers: {}, flight: {}, again: {}, asked: {}, err: '', lastOk: 0, submitting: 0, restored: 0, busyNote: false, againNote: false, noteTimer: null };
 
-  // This page's login, cached in the tab for 5 minutes (one read of LightningStep's own home view).
+  // This page's login, read on every page (2.6.1: no remembered copy, so another login signing in on the same tab
+  // never sees or saves the last login's writing).
   var uidP = null;
   function readUid() {
     if (uidP) return uidP;
-    try { var c = JSON.parse(sessionStorage.getItem('lskw-uid') || 'null'); if (c && c.u && Date.now() - c.at < 300000) return (uidP = Promise.resolve(String(c.u))); } catch (e) {}
     uidP = fetch('/home/getunsigned', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
       .then(function (r) { return r.text(); })
-      .then(function (v) { var m = v.match(/userId\s*=\s*\\?["'](\d+)/), u = m ? m[1] : ''; try { if (u) sessionStorage.setItem('lskw-uid', JSON.stringify({ u: u, at: Date.now() })); } catch (e) {} return u; })
+      .then(function (v) { var m = v.match(/userId\s*=\s*\\?["'](\d+)/); return m ? m[1] : ''; })
       .catch(function () { return ''; });
     return uidP;
   }
@@ -1450,17 +1459,31 @@ var KW = (function () {
     return list.filter(isOurs);
   }
   function field(name) { return fields().filter(function (e) { return e.name === name; })[0] || null; }
+  function anyField(name) { // also a signed (locked) box
+    var root = st.page.kind === 'gn' ? st.page.form : document, el = null;
+    [].forEach.call(root.querySelectorAll('[name="' + String(name).replace(/"/g, '') + '"]'), function (e) { if (!el && /^(TEXTAREA|INPUT)$/.test(e.tagName)) el = e; });
+    return el;
+  }
   function known(el) { if (st.base[el.name] === undefined) { st.base[el.name] = el.value; st.sent[el.name] = el.value; } }
   function unsent(el) { known(el); return norm(el.value) !== norm(st.sent[el.name]); }
 
   // ---------- the copy on this computer ----------
+  // { f: { box: { v, b } }: what she typed on this page that LightningStep doesn't have yet (b = what LightningStep had);
+  //   h: { box: { v, b, t } }: kept from an earlier visit, waiting for her choice in a yellow box; t: last typed }
   function key() { return PFX + st.uid + '|' + st.page.path; }
-  function loadCopy() { try { var c = JSON.parse(localStorage.getItem(key()) || 'null'); return c && c.f ? c : null; } catch (e) { return null; } }
-  function putCopy(c) { try { if (!c || !Object.keys(c.f).length) localStorage.removeItem(key()); else localStorage.setItem(key(), JSON.stringify(c)); } catch (e) {} }
+  function loadCopy() {
+    try {
+      var c = JSON.parse(localStorage.getItem(key()) || 'null'); if (!c || !c.f) return null;
+      if (Date.now() - (c.t || 0) > KEEP_MS) { localStorage.removeItem(key()); return null; } // 2.6.1: 7 days here too
+      c.h = c.h || {}; return c;
+    } catch (e) { return null; }
+  }
+  function putCopy(c) { try { if (!c || (!Object.keys(c.f).length && !Object.keys(c.h || {}).length)) localStorage.removeItem(key()); else localStorage.setItem(key(), JSON.stringify(c)); } catch (e) {} }
+  function newCopy() { return { v: 2, path: st.page.path, kind: st.page.kind, label: st.page.label, who: st.page.who, date: st.page.date, f: {}, h: {}, t: Date.now() }; }
   function remember(el) {
-    if (!st.uid) { st.pending = true; return; }
+    if (!st.uid || !st.ready) return; // remembered when restore is done (start)
     known(el);
-    var c = loadCopy() || { v: 1, path: st.page.path, kind: st.page.kind, label: st.page.label, who: st.page.who, date: st.page.date, f: {} };
+    var c = loadCopy() || newCopy();
     if (!unsent(el)) delete c.f[el.name];
     // b = what LightningStep had for this box as far as this page knows (its last confirmed save, or the page as it
     // loaded). Coming back, a box still showing b is put back silently; anything else gets the yellow box. (Live test
@@ -1468,7 +1491,8 @@ var KW = (function () {
     else c.f[el.name] = { v: el.value, b: st.sent[el.name] };
     c.t = Date.now(); putCopy(c);
   }
-  function forget(name, val) { if (!st.uid) return; var c = loadCopy(); if (c && c.f[name] && norm(c.f[name].v) === norm(val)) { delete c.f[name]; putCopy(c); } }
+  function forget(name, val) { if (!st.uid || !st.ready) return; var c = loadCopy(); if (c && c.f[name] && norm(c.f[name].v) === norm(val)) { delete c.f[name]; putCopy(c); } }
+  function dropHeld(name) { var c = loadCopy(); if (c && c.h[name]) { delete c.h[name]; putCopy(c); } }
   // 2.6.1: LightningStep answers a box save with "Unauthorized." and then shows its own alert and reloads the page. If the
   // reloaded page still opens (signed in after all, or the box refused for another reason), putting the text back and
   // sending it at once started the alert and reload again, over and over (seen 10 Dec, Playwright test on note 1796: 9
@@ -1479,6 +1503,19 @@ var KW = (function () {
 
   // ---------- sending ----------
   // LightningStep's own box save, watched where it goes out (it runs through XMLHttpRequest via jQuery).
+  // Answers seen live 10 Dec: /ice/autoupdateform echoes {doc_id, tablename, fieldval}; /formdata/autoupdateformdata
+  // says {"responseText":"Success"}; a signed-out login gets the text "Unauthorized.".
+  function answerOk(status, txt, val) {
+    if (!(status >= 200 && status < 300) || txt === 'Unauthorized.') return false;
+    if (!txt || txt.charAt(0) !== '{') return true;
+    try {
+      var j = JSON.parse(txt);
+      if (j.success === false || j.error || j.errors) return false;
+      if (j.responseText !== undefined && !/success/i.test(String(j.responseText))) return false;
+      if (j.fieldval !== undefined && val !== undefined && norm(j.fieldval) !== norm(val)) return false;
+    } catch (e) {}
+    return true;
+  }
   function watchXhr() {
     if (window.__lskwXhr) return; window.__lskwXhr = true;
     var P = XMLHttpRequest.prototype, oOpen = P.open, oSend = P.send;
@@ -1493,7 +1530,7 @@ var KW = (function () {
             this.addEventListener('loadend', function () {
               var txt = ''; try { txt = String(this.responseText || '').trim(); } catch (e) {}
               if (st.flight[name] === val) delete st.flight[name];
-              done(name, val, this.status >= 200 && this.status < 300 && txt !== 'Unauthorized.', this.status, txt);
+              done(name, val, answerOk(this.status, txt, val), this.status, txt);
             });
           }
         }
@@ -1506,36 +1543,41 @@ var KW = (function () {
       st.sent[name] = val; delete st.asked[name]; st.lastOk = Date.now(); st.err = '';
       forget(name, val); markRefused(false);
     } else {
-      if (txt === 'Unauthorized.' || status === 401 || status === 419) markRefused(true);
-      st.err = txt === 'Unauthorized.' || status === 401 || status === 419
-        ? 'LightningStep signed you out, so the last box didn\'t save. It is kept on this computer: sign in, open this page again, and it goes back in by itself.'
+      var out = txt === 'Unauthorized.' || status === 401 || status === 419;
+      if (out) markRefused(true);
+      st.err = out ? 'LightningStep signed you out, so the last box didn\'t save. It is kept on this computer: sign in, open this page again, and it goes back in.'
         : 'A box didn\'t save (LightningStep answered ' + (status || 'nothing') + '). It is kept on this computer. Click in the box and out again to retry.';
       var el = field(name); if (el) remember(el);
     }
+    // 2.6.1: one box save at a time per box; typing that came in meanwhile goes next (an older save landing last
+    // could otherwise leave older text with "Saved" showing).
+    if (st.again[name]) { delete st.again[name]; var e2 = field(name); if (ok && e2 && unsent(e2)) send(e2); }
     show();
   }
   function send(el) {
     if (!el || !st.page) return;
     if (!unsent(el)) { forget(el.name, el.value); show(); return; }
     if (st.page.kind === 'gn') { queueNote(0); return; }
-    if (st.flight[el.name] !== undefined && norm(st.flight[el.name]) === norm(el.value)) return; // already going
+    if (st.flight[el.name] !== undefined) { if (norm(st.flight[el.name]) !== norm(el.value)) st.again[el.name] = true; return; } // one at a time
     st.asked[el.name] = { v: el.value, at: Date.now() };
     el.dispatchEvent(new Event('change', { bubbles: true })); // LightningStep's own handler sends it
     var name = el.name;
-    setTimeout(function () { var a = st.asked[name], e2 = field(name); if (a && e2 && unsent(e2) && !st.flight[name] && Date.now() - a.at >= CONFIRM_MS - 100) { st.err = 'LightningStep hasn\'t confirmed the last box. It is kept on this computer.'; show(); } }, CONFIRM_MS);
+    setTimeout(function () { var a = st.asked[name], e2 = field(name); if (a && e2 && unsent(e2) && st.flight[name] === undefined && Date.now() - a.at >= CONFIRM_MS - 100) { st.err = 'LightningStep hasn\'t confirmed the last box. It is kept on this computer.'; show(); } }, CONFIRM_MS);
     show();
   }
 
-  // Group note page: LightningStep has no box saves there, so the note is saved the way its Save does (same form,
-  // never dss, so never signed), after a fresh read so someone else's newer change is never written over.
+  // Group note page: LightningStep has no box saves there, so the note is saved the way its Save does, never dss (so
+  // never signed). 2.6.1 review: the form posted is the one just read from LightningStep, with only the note text and
+  // topic set to what she typed, so a field someone else changed meanwhile (participation, times) isn't put back, and
+  // what is posted is exactly what is checked afterwards.
   function loginPage(res, html) { return /name=["']password["']/i.test(html) && /\/(auth\/)?login/i.test(String(res.url || '') + html.slice(0, 4000)); }
-  async function readNote() {
-    var res = await fetch(location.pathname, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }), h = await res.text();
+  async function readNote(path) {
+    var res = await fetch(path || location.pathname, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }), h = await res.text();
     if (loginPage(res, h)) throw new Error('signin');
     var d = new DOMParser().parseFromString(h, 'text/html'), f = d.getElementById('frmgroup');
     if (!f) throw new Error('read');
     var g = function (n) { var e = f.querySelector('[name="' + n + '"]'); return e ? String(e.value || '') : ''; };
-    return { data: g('data'), topic: g('topic'), signed: !d.getElementById('dss') };
+    return { data: g('data'), topic: g('topic'), signed: !d.getElementById('dss'), form: f };
   }
   function queueNote(wait) { clearTimeout(st.noteTimer); st.noteTimer = setTimeout(function () { st.noteTimer = null; sendNote(); }, wait); show(); }
   async function sendNote() {
@@ -1543,19 +1585,20 @@ var KW = (function () {
     var un = fields().filter(unsent); if (!un.length) { show(); return; }
     st.busyNote = true; show();
     try {
-      var form = st.page.form, want = {};
+      var want = {};
       fields().forEach(function (e) { want[e.name] = e.value; });
       var now = await readNote();
       if (now.signed) { st.err = 'This note is signed now, so it can\'t change. What you typed is kept on this computer.'; return; }
       var moved = Object.keys(want).filter(function (k) { return norm(now[k]) !== norm(st.sent[k]) && norm(now[k]) !== norm(want[k]); });
-      if (moved.length) { moved.forEach(function (k) { yellow(field(k), { v: want[k], b: st.sent[k] }, 'changed', Date.now(), now[k]); }); st.err = 'Someone changed this note after you opened it. See the yellow box.'; return; }
+      if (moved.length) { moved.forEach(function (k) { yellow(field(k), { v: want[k], b: st.sent[k] }, 'changed', Date.now(), now[k], 'f'); }); st.err = 'Someone changed this note after you opened it. See the yellow box.'; return; }
       if (Object.keys(want).every(function (k) { return norm(now[k]) === norm(want[k]); })) {
         Object.keys(want).forEach(function (k) { st.sent[k] = now[k]; forget(k, want[k]); }); st.lastOk = Date.now(); st.err = ''; return;
       }
-      var fd = new FormData(form);
+      var form = now.form, fd = new FormData(form);
+      Object.keys(want).forEach(function (k) { fd.set(k, want[k]); });
       fd.delete('dss'); fd.delete('action');
       fd.set('origin', location.origin + location.pathname);
-      var r = await fetch(form.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
+      var r = await fetch(form.getAttribute('action') || st.page.form.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
       var rt = await r.text();
       if (!r.ok) throw new Error('status ' + r.status);
       if (loginPage(r, rt)) throw new Error('signin');
@@ -1567,7 +1610,7 @@ var KW = (function () {
       st.lastOk = Date.now(); st.err = ''; markRefused(false);
     } catch (e) {
       if (e.message === 'signin') markRefused(true);
-      st.err = e.message === 'signin' ? 'LightningStep signed you out, so this didn\'t save. It is kept on this computer: sign in, open this note again, and it goes back in by itself.'
+      st.err = e.message === 'signin' ? 'LightningStep signed you out, so this didn\'t save. It is kept on this computer: sign in, open this note again, and it goes back in.'
         : 'This didn\'t save (' + e.message + '). It is kept on this computer. Click in the box and out again to retry.';
       fields().filter(unsent).forEach(remember);
     } finally {
@@ -1597,6 +1640,10 @@ var KW = (function () {
     if (!st.page || Date.now() - st.submitting < 8000) return;
     var un = fields().filter(unsent);
     if (!un.length && !st.busyNote && !Object.keys(st.flight).length) return;
+    if (!st.ready && st.uid) { // leaving before the first look: the earlier visit's copy is held, then hers is kept too
+      var c0 = loadCopy(); if (c0) { Object.keys(c0.f).forEach(function (n) { if (!c0.h[n]) c0.h[n] = { v: c0.f[n].v, b: c0.f[n].b, t: c0.t }; }); c0.f = {}; putCopy(c0); }
+      st.ready = true;
+    }
     un.forEach(function (el) { remember(el); if (st.page.kind === 'au') send(el); });
     if (st.page.kind === 'gn' && un.length) sendNote();
     e.preventDefault(); e.returnValue = '';
@@ -1625,7 +1672,8 @@ var KW = (function () {
   }
 
   // ---------- coming back to the page ----------
-  function yellow(el, x, why, when, theirs) {
+  // slot 'h': kept from an earlier visit (in the copy's h); slot 'f': on this page now (a group note someone changed).
+  function yellow(el, x, why, when, theirs, slot) {
     if (!el || !el.parentNode) return;
     var id = 'lskw-y-' + el.name.replace(/[^a-z0-9_-]/gi, '_'), old = $id(id); if (old) old.remove();
     var b = document.createElement('div'); b.id = id; b.className = 'lskw-box';
@@ -1639,51 +1687,76 @@ var KW = (function () {
     el.parentNode.insertBefore(b, el);
     var mine = b.querySelector('[data-kw="mine"]');
     if (mine) mine.onclick = function () {
-      if (theirs !== undefined) st.sent[el.name] = theirs; else st.sent[el.name] = el.value;
-      el.value = x.v; b.remove(); st.err = ''; remember(el); send(el);
+      st.sent[el.name] = theirs !== undefined ? theirs : el.value;
+      el.value = x.v; b.remove(); st.err = ''; markRefused(false);
+      if (slot === 'h') dropHeld(el.name);
+      remember(el); send(el);
     };
     b.querySelector('[data-kw="keep"]').onclick = function () {
-      if (theirs !== undefined) { st.sent[el.name] = theirs; el.value = theirs; }
-      var c = loadCopy(); if (c && c.f[el.name]) { delete c.f[el.name]; putCopy(c); }
+      if (theirs !== undefined) { st.sent[el.name] = theirs; el.value = theirs; var c = loadCopy(); if (c && c.f[el.name]) { delete c.f[el.name]; putCopy(c); } }
+      if (slot === 'h') dropHeld(el.name);
       b.remove(); st.err = ''; show();
     };
   }
+  // Runs once per page, before anything she types here is remembered. A box from an earlier visit that LightningStep
+  // still shows as it was (b) is put back and saved; otherwise the earlier text moves to the held slot and a yellow box
+  // asks, so her new typing in that box can't erase it.
   function restore() {
-    var c = loadCopy(); if (!c) return;
+    var c = loadCopy(); if (!c) { st.ready = true; return; }
     var put = [];
-    Object.keys(c.f).forEach(function (name) {
-      var x = c.f[name], el = null;
-      (st.page.kind === 'gn' ? [].slice.call(st.page.form.querySelectorAll('[name="' + name + '"]')) : [].slice.call(document.querySelectorAll('[name="' + name + '"]'))).forEach(function (e) { if (!el && /^(TEXTAREA|INPUT)$/.test(e.tagName)) el = e; });
-      if (!el) return;
-      if (norm(el.value) === norm(x.v)) { delete c.f[name]; return; }
-      if (el.disabled || el.readOnly) { yellow(el, x, 'locked', c.t); return; }
-      if (norm(el.value) === norm(x.b)) { known(el); if (refusedLately()) { yellow(el, x, 'refused', c.t); return; } el.value = x.v; put.push(el); return; }
-      known(el); yellow(el, x, 'changed', c.t);
+    var entries = Object.keys(c.h).map(function (n) { return [n, c.h[n], c.h[n].t || c.t]; }).concat(Object.keys(c.f).filter(function (n) { return !c.h[n]; }).map(function (n) { return [n, c.f[n], c.t]; }));
+    c.f = {};
+    entries.forEach(function (it) {
+      var name = it[0], x = it[1], when = it[2], el = anyField(name);
+      if (!el) { c.h[name] = { v: x.v, b: x.b, t: when }; return; }
+      if (norm(el.value) === norm(x.v)) { delete c.h[name]; return; } // LightningStep has it
+      known(el);
+      var typedHere = norm(el.value) !== norm(st.base[name]);
+      if (el.disabled || el.readOnly) { c.h[name] = { v: x.v, b: x.b, t: when }; yellow(el, x, 'locked', when, undefined, 'h'); return; }
+      if (!typedHere && norm(el.value) === norm(x.b) && !refusedLately()) { delete c.h[name]; el.value = x.v; put.push(el); return; }
+      c.h[name] = { v: x.v, b: x.b, t: when };
+      yellow(el, x, refusedLately() && norm(el.value) === norm(x.b) ? 'refused' : 'changed', when, undefined, 'h');
     });
     putCopy(c);
+    st.ready = true;
     if (put.length) {
       st.restored = put.length;
       put.forEach(remember);
       if (st.page.kind === 'gn') queueNote(300); else put.forEach(send);
     }
+    fields().filter(unsent).forEach(remember); // anything she typed before this ran
     show();
   }
 
   // ---------- pick up where you left off ----------
+  function aliveFresh(uid, date, prog) { try { var a = Number(localStorage.getItem('lsca-alive|' + uid + '|' + date + '|' + prog) || 0); return !!a && Date.now() - a < 15000; } catch (e) { return false; } }
+  // 2.6.1: copies older than 7 days are removed for every login on this computer, each time a page opens.
+  function cleanup() {
+    var keys = [];
+    try { for (var i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (e) { return; }
+    keys.forEach(function (k) {
+      if (k.indexOf(PFX) !== 0 && k.indexOf('lsca-rescue|') !== 0 && k.indexOf('lsca-alive|') !== 0) return;
+      try {
+        var c = JSON.parse(localStorage.getItem(k) || 'null'), t = k.indexOf('lsca-alive|') === 0 ? Number(c) : c && (c.t || c._at);
+        if (!c || !t || Date.now() - t > (k.indexOf('lsca-alive|') === 0 ? 86400000 : KEEP_MS)) localStorage.removeItem(k);
+      } catch (e) { try { localStorage.removeItem(k); } catch (e2) {} }
+    });
+  }
   function openItems() {
     var out = [], keys = [];
     try { for (var i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (e) { return out; }
     keys.forEach(function (k) {
       var c; try { c = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return; }
       if (k.indexOf(PFX + st.uid + '|') === 0) {
-        if (!c || !c.f || !Object.keys(c.f).length || Date.now() - (c.t || 0) > KEEP_MS) { try { localStorage.removeItem(k); } catch (e2) {} return; }
+        if (!c || !c.f || (!Object.keys(c.f).length && !Object.keys(c.h || {}).length)) { try { localStorage.removeItem(k); } catch (e2) {} return; }
         if (st.page && c.path === st.page.path) return;
         out.push({ href: c.path, key: k, text: [c.label, c.who, usShort(c.date)].filter(Boolean).join(', ') + ' (typed ' + t12(c.t) + ')' });
       }
       var m = k.match(/^lsca-rescue\|(\d+)\|(\d{4}-\d{2}-\d{2})\|(PHP|IOP)$/);
       if (m && m[1] === st.uid) {
-        if (!c || !c.dirty || Date.now() - (c._at || 0) > KEEP_MS) { try { localStorage.removeItem(k); } catch (e3) {} return; }
+        if (!c || !c.dirty) { try { localStorage.removeItem(k); } catch (e3) {} return; }
         try { if (sessionStorage.getItem('lsca-draft|' + m[2] + '|' + m[3]) != null) return; } catch (e4) {} // this tab has it: its panel saves it
+        if (aliveFresh(m[1], m[2], m[3])) return; // 2.6.1 review: another tab still has it open and is saving it
         out.push({ ca: [m[2], m[3]], text: m[3] + ' group notes for ' + usShort(m[2]) + ' ("for C.A." step 2, typed ' + t12(c._at) + ')' });
       }
     });
@@ -1702,7 +1775,8 @@ var KW = (function () {
         if (loginPage(res, h)) { out.push(x); continue; }
         var d = new DOMParser().parseFromString(h, 'text/html'), c = JSON.parse(localStorage.getItem(x.key) || 'null');
         if (!c || !c.f) continue;
-        var left = Object.keys(c.f).filter(function (n) { var e = d.querySelector('[name="' + n.replace(/"/g, '') + '"]'); return !e || norm(e.value) !== norm(c.f[n].v); });
+        var all = {}; Object.keys(c.f).forEach(function (n) { all[n] = c.f[n]; }); Object.keys(c.h || {}).forEach(function (n) { all[n] = c.h[n]; });
+        var left = Object.keys(all).filter(function (n) { var e = d.querySelector('[name="' + n.replace(/"/g, '') + '"]'); return !e || norm(e.value) !== norm(all[n].v); });
         if (!left.length) { localStorage.removeItem(x.key); continue; }
         out.push(x);
       } catch (e) { out.push(x); }
@@ -1734,12 +1808,14 @@ var KW = (function () {
     if (location.hostname !== 'chtc.lightningstep.com') return;
     if (document.documentElement.getAttribute('data-lskw')) return; // LS Forms and C.A. Tools on one computer: once
     document.documentElement.setAttribute('data-lskw', '1');
+    try { sessionStorage.removeItem('lskw-uid'); } catch (e) {} // 2.6.0's remembered login, no longer used
     if (/^\/(auth|login|password|logout|session)/i.test(location.pathname)) {
       // 2.6.1: she is signing in again, so a put-back refused before this goes in by itself on the next open.
       try { Object.keys(sessionStorage).filter(function (k) { return k.indexOf('lskw-try|') === 0; }).forEach(function (k) { sessionStorage.removeItem(k); }); } catch (e) {}
       return;
     }
     if (!document.querySelector('meta[name="csrf-token"]')) return;
+    cleanup();
     watchXhr();
     st.page = pageInfo();
     if (st.page) {
@@ -1757,14 +1833,11 @@ var KW = (function () {
     }
     readUid().then(function (u) {
       st.uid = u; if (!u) return;
-      if (st.page) {
-        if (st.pending) { st.pending = false; fields().filter(unsent).forEach(remember); }
-        setTimeout(restore, 1500);
-      }
+      if (st.page) setTimeout(restore, 300); // 2.6.1: soon after the login is known; nothing typed is remembered before it
       setTimeout(pickupBar, 1800);
     });
   }
-  return { start: start, _t: { pageInfo: pageInfo, openItems: openItems, norm: norm } };
+  return { start: start, _t: { pageInfo: pageInfo, openItems: openItems, norm: norm, answerOk: answerOk } };
 })();
 
 // ---------------------------------------------------------------------------------------------------------------

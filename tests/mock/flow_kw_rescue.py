@@ -21,10 +21,13 @@ def steps(pg):
     R['rescue_keys'] = pg.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('lsca-rescue|'))")
     R['tess_before'] = notes(S)[2]['data']
     ctx = pg.context
-    pg.close()  # the tab is closed
-    S['gn_fail'] = False
+    # 2.6.1 review: while the first tab is still open with the day, a second tab doesn't offer or take its writing
     p2 = ctx.new_page(); p2.on('dialog', lambda d: d.accept())
     p2.goto('https://chtc.lightningstep.com/home'); p2.wait_for_timeout(300); inject(p2); p2.wait_for_timeout(3500)
+    R['bar_while_open'] = p2.inner_text('#lskw-bar') if p2.query_selector('#lskw-bar') else ''
+    pg.close()  # the tab is closed
+    S['gn_fail'] = False
+    p2.reload(); p2.wait_for_timeout(300); inject(p2); p2.wait_for_timeout(3500)
     R['bar'] = p2.inner_text('#lskw-bar') if p2.query_selector('#lskw-bar') else ''
     p2.click('#lskw-bar [data-kwca]'); p2.wait_for_timeout(14000)
     R['tess_after'] = notes(S)[2]['data']
@@ -38,6 +41,7 @@ def verify(S, errs):
     bad = ['page errors %s' % errs] if errs else []
     if not R.get('rescue_keys'): bad.append('no rescue copy while the save was failing')
     if 'TEST line for Tess.' in (R.get('tess_before') or ''): bad.append('saved while failing?')
+    if R.get('bar_while_open'): bad.append('offered while the first tab was still open: %r' % R.get('bar_while_open'))
     if 'IOP group notes for' not in R.get('bar', ''): bad.append('bar %r' % R.get('bar'))
     if 'TEST line for Tess.' not in (R.get('tess_after') or ''): bad.append('not saved after pick-up: %r' % R.get('tess_after'))
     if R.get('rescue_left'): bad.append('rescue left %s' % R.get('rescue_left'))

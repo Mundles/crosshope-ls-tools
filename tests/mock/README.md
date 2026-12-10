@@ -21,6 +21,7 @@ people (19 with `MANY=1`, a full PHP day), so the C.A. panel and Review & sign c
 | `flow_kw_rescue` | The C.A.'s step 2 writing that hadn't reached LightningStep when the tab closed (2.6.0): a new tab shows "Pick up where you left off"; its button opens that day's group and the writing saves |
 | `flow_kw_step3` | Step 3 lists the individual notes still open on this login (2.6.0): written (pick the Service) or blank |
 | `flow_kw_loop` | Scripts run on every page load (like Tampermonkey). After LightningStep refuses a box ("Unauthorized.", its alert and reload), the reload doesn't send it again by itself (2.6.1: that repeated the alert and reload); a yellow box asks; Put mine back saves it. The Pick up bar drops a copy LightningStep already has |
+| `flow_rev5_*` | Fresh-eyes review of 2.6.0 (fixed in 2.6.1): typing in a box before the kept copy is looked at no longer erases it (held, yellow box, Put mine back saves it); the group note page posts the note as just read with only her text and topic set (someone else's participation stays); typing during that save isn't taken for someone else; another login on the same tab never sees or saves the last login's copy |
 | `flow_ca` | Screenshots of the whole C.A. run, no checks |
 | `guide_shots` | The pictures for the C.A. guide (run once with `SCRIPTS=ca/ca-tools.user.js`, once with `SCRIPTS=ls-forms.user.js`); see `tools/guide/` |
 

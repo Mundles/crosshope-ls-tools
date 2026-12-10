@@ -70,4 +70,9 @@ run python3 run_mock.py flow_kw_step3
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_kw_step3
 run python3 run_mock.py flow_kw_loop
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_kw_loop
+run python3 run_mock.py flow_rev5_restore_race
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev5_restore_race
+run python3 run_mock.py flow_rev5_gn_stale
+run python3 run_mock.py flow_rev5_gn_typeduring
+run python3 run_mock.py flow_rev5_uid
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi

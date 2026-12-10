@@ -215,7 +215,8 @@ def handle(route, req):
         if mode == '500': return route.fulfill(status=500, content_type='text/html', body='error')
         n = S['prog'].get(int(prm.get('doc_id') or 0))
         if n is not None and not n['signed'] and prm.get('fieldname') in ('data', 'assessment', 'plan'): n[prm['fieldname']] = prm.get('fieldval', '')
-        return route.fulfill(status=200, content_type='text/html', body='')
+        # live answer (seen 10 Dec 2026): the saved field echoed back
+        return route.fulfill(status=200, content_type='application/json', body=json.dumps({'doc_id': int(prm.get('doc_id') or 0), 'tablename': 'prognotes', 'fieldval': prm.get('fieldval', '')}))
     m = re.match(r'^/listnote/(\d+)/create/prognote/edit$', path)
     if m:  # LightningStep makes the draft and sends the browser to it
         pid = S['next_prog']; S['next_prog'] += 1
