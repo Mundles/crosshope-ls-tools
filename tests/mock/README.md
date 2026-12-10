@@ -47,3 +47,5 @@ The live end-to-end tests (Christy's Chrome, Connie's login) were on IOP: Demo W
 (admission 1053), so nothing can be marked in a PHP group for him. PHP is covered here, read only on the real 12/04 PHP
 group, and by the real note form (PHP and IOP group-note forms have the same fields; `service_id` is a hidden field,
 PHP 0, IOP 20). A live PHP run needs a demo PHP admission, or a watched first real PHP run with read-backs.
+- `flow_rev7_back_conflict`: Back after a failed save when someone else changed the box: yellow box, box shows LightningStep's text, nothing sent (2.6.1 review 3).
+- `flow_rev7_scriptfill`: a page script fills a box, then Back and reload with no typing: nothing sent, no copy, no yellow box (2.6.1 review 3).

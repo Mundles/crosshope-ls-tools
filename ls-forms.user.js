@@ -3168,7 +3168,7 @@ var KW = (function () {
   var usShort = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[2] + '/' + m[3] : ''; };
   // ready: false until what was kept from an earlier visit has been looked at (restore). Until then nothing she types
   // is written over the kept copy (2.6.1 review: typing in the first 1.5 seconds erased it).
-  var st = { uid: '', page: null, ready: false, sent: {}, base: {}, timers: {}, flight: {}, again: {}, asked: {}, err: '', lastOk: 0, submitting: 0, restored: 0, busyNote: false, againNote: false, noteTimer: null, refill: false };
+  var st = { uid: '', page: null, ready: false, sent: {}, base: {}, timers: {}, flight: {}, again: {}, asked: {}, err: '', lastOk: 0, submitting: 0, restored: 0, busyNote: false, againNote: false, noteTimer: null, refill: false, early: {} };
 
   // This page's login, read on every page (2.6.1: no remembered copy, so another login signing in on the same tab
   // never sees or saves the last login's writing).
@@ -3376,6 +3376,7 @@ var KW = (function () {
   function onFocus(e) { if (isOurs(e.target)) known(e.target); }
   function onInput(e) {
     var el = e.target; if (!isOurs(el)) return;
+    if (!st.ready) st.early[el.name] = 1; // typed on this page before the first look (restore)
     remember(el);
     if (st.page.kind === 'gn') { queueNote(PAUSE_NOTE); return; }
     clearTimeout(st.timers[el.name]);
@@ -3469,7 +3470,7 @@ var KW = (function () {
   // already has it (2.6.1 review 2: newer typing in a box with a held version was thrown away). The last visit's text
   // goes back in by itself only when it is the only version and LightningStep still has what it had then.
   function restore() {
-    var c = loadCopy(); if (!c) { st.ready = true; afterRestore(); return; }
+    var c = loadCopy(); if (!c) { settleRefill({}); st.ready = true; afterRestore(); return; }
     var put = [], names = {};
     Object.keys(c.f).forEach(function (n) { names[n] = 1; }); Object.keys(c.h).forEach(function (n) { names[n] = 1; });
     var f0 = c.f; c.f = {};
@@ -3484,13 +3485,17 @@ var KW = (function () {
       if (!vers.length) { delete c.h[name]; return; }
       vers.sort(function (a, b2) { return (b2.t || 0) - (a.t || 0); }); // newest first
       if (el.disabled || el.readOnly) { c.h[name] = vers; yellow(el, vers, 'locked'); return; }
-      var newest = vers[0], refilled = norm(el.value) === norm(newest.v); // Chrome put it back (Back, reload)
-      var typedHere = !refilled && norm(el.value) !== norm(server);
+      var newest = vers[0], typedHere = !!st.early[name] && norm(el.value) !== norm(server);
+      var refilled = !typedHere && norm(el.value) === norm(newest.v); // Chrome put it back (Back, reload)
       if (vers.length === 1 && !typedHere && norm(newest.b) === norm(server) && !refusedLately()) { delete c.h[name]; if (!refilled) el.value = newest.v; put.push(el); return; }
       c.h[name] = vers;
+      // 2.6.1 review 3: on Back or a reload Chrome may have put her old text in the box. With a yellow box the box shows
+      // LightningStep's text instead, so nothing goes over the newer text and "Keep what's in the box" means LightningStep's.
+      if (!typedHere && norm(el.value) !== norm(server)) el.value = server;
       yellow(el, vers, refusedLately() && norm(newest.b) === norm(server) ? 'refused' : 'changed');
     });
     putCopy(c);
+    settleRefill(names);
     st.ready = true;
     if (put.length) {
       st.restored = put.length;
@@ -3499,10 +3504,17 @@ var KW = (function () {
     }
     afterRestore();
   }
+  // 2.6.1 review 3: on Back or a reload, a box this computer kept nothing for and she hasn't typed in here shows the
+  // page's own text (a page script, or Chrome's memory of text that did save). It isn't hers to send.
+  function settleRefill(names) {
+    if (!st.refill) return;
+    fields().forEach(function (el) {
+      if (names[el.name] || st.early[el.name]) return;
+      known(el); st.base[el.name] = el.value; st.sent[el.name] = el.value;
+    });
+  }
   function afterRestore() {
     fields().filter(unsent).forEach(remember); // anything she typed before this ran
-    // Chrome refilled a box with typing LightningStep never got (Back or reload, no copy): send it too
-    if (st.refill) { var un = fields().filter(unsent); if (st.page.kind === 'gn') { if (un.length) queueNote(300); } else un.forEach(send); }
     show();
   }
 
@@ -3562,15 +3574,17 @@ var KW = (function () {
     }
     return out;
   }
-  async function pickupBar() {
-    if ($id('lskw-bar') || !document.body) return;
+  async function pickupBar(again) {
+    if (!document.body) return;
+    if ($id('lskw-bar') && !again) return;
     try { if (Date.now() - Number(sessionStorage.getItem('lskw-later') || 0) < 1800000) return; } catch (e) {}
     st.waitAlive = false;
     var items = openItems();
     // another tab had a day open with unsaved writing: look again once it has had time to go quiet (closed or crashed)
-    if (st.waitAlive && !st.rechecked) { st.rechecked = true; setTimeout(pickupBar, 16000); }
+    if (st.waitAlive && !st.rechecked) { st.rechecked = true; setTimeout(function () { pickupBar(true); }, 16000); }
     if (!items.length) return;
-    items = await stillOpen(items); if (!items.length || $id('lskw-bar')) return;
+    items = await stillOpen(items); if (!items.length) return;
+    var was = $id('lskw-bar'); if (was) { if (!again) return; if (was.querySelectorAll('[data-kwca], a').length >= items.length) return; was.remove(); } // 2.6.1 review 3: the recheck can add to a bar already showing
     var b = document.createElement('div'); b.id = 'lskw-bar';
     b.style.cssText = 'position:relative;z-index:2147483644;background:#fef3c7;color:#78350f;border-bottom:3px solid #d97706;padding:9px 16px;font:600 15px/1.4 system-ui,"Segoe UI",sans-serif';
     // 2.6.0 (live test): each item is its own button-like link on its own line, so a wrapped line can't put a click on
@@ -3614,6 +3628,13 @@ var KW = (function () {
         if (b && /^\W*save\b/i.test(String(b.innerText || b.value || '').trim())) st.submitting = Date.now();
       }, true);
       var svc = document.querySelector('#frmprognote [name=service_id]'); if (svc) svc.addEventListener('change', show);
+      // Back can also bring the page back as it was (Chrome's back/forward cache). Anything not sent yet is kept, then
+      // the page loads fresh, so it goes through the same check as any return visit (someone else may have changed it).
+      window.addEventListener('pageshow', function (e) {
+        if (!e.persisted || !st.page || !st.ready) return;
+        var un = fields().filter(unsent); if (!un.length) return;
+        un.forEach(remember); st.submitting = Date.now(); location.reload();
+      });
     }
     readUid().then(function (u) {
       st.uid = u;
