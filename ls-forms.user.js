@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.6.1
-// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word). 2.6.0: keeps what she types on LightningStep's own note and form pages (saves each box when she pauses, warns before leaving, puts back what didn't save) and shows "Pick up where you left off".
+// @version      2.7.0
+// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word). 2.6.0: keeps what she types on LightningStep's own note and form pages (saves each box when she pauses, warns before leaving, puts back what didn't save) and shows "Pick up where you left off". 2.7.0: Continued Stay button (opens the Continued Stay Review WebPass form for Jen's Lucet continued stay requests).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @match        https://restaurabh.sharepoint.com/sites/RestauraBH/*
@@ -79,6 +79,7 @@
     ['SUD Biopsych', 'Biopsychosocial Assessment AR'],
     ['LOCUS', 'LOCUS Assessment WebPass'],
     ['ASAM', 'ASAM Reassessment'],
+    ['Continued Stay', 'Continued Stay Review WebPass'],
     ['CIWA-Ar', 'Custom CIWA AR Assessment'],
     ['COWS', 'Custom COWS Assessment'],
     ['C-SSRS + Safety Plan', 'CSSRS Screener with Safety Plan'],
@@ -121,6 +122,16 @@
   var tpBtn = mk('lstp-btn', 'Treatment plans', '#0e7490', function () { TP.open(); });
   bar.appendChild(tpBtn);
   setTimeout(function () { try { TP.badge(tpBtn); } catch (e) {} }, 1500);
+  // Continued Stay (2.7.0): opens the picker with the Continued Stay Review WebPass form chosen, for Jen's
+  // Lucet continued stay requests. It doesn't change the form Open a form remembers for next time.
+  var csBtn = mk('lscs-btn', 'Continued Stay', '#0369a1', function () {
+    var old = document.getElementById('lsfp');
+    if (old) old.remove();
+    sel = 'Continued Stay Review WebPass';
+    openPicker();
+  });
+  csBtn.title = 'For Jen\'s Lucet continued stay requests. Type the patient\'s name and the Continued Stay Review WebPass form opens on their chart.';
+  bar.appendChild(csBtn);
   bar.appendChild(mk('lsltr-btn', 'New letter', '#1e3a8a', function () {
     // Opens a fresh copy of the CrossHope letterhead in Word for the web.
     window.open('https://restaurabh.sharepoint.com/sites/RestauraBH/Shared%20Documents/Forms/AllItems.aspx?chletter=1&id=' + encodeURIComponent('/sites/RestauraBH/Shared Documents/Arkansas Clinic/CrossHope Letters'), '_blank');
