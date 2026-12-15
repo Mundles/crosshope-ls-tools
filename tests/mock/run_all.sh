@@ -8,6 +8,8 @@ run PROG=PHP python3 run_mock.py flow_php
 run python3 run_mock.py flow_existing
 run python3 run_mock.py flow_ind
 run python3 run_mock.py flow_cs
+run python3 run_mock.py flow_rowfit
+run SCRIPTS=ls-forms.user.js,ca/ca-tools.user.js python3 run_mock.py flow_rowfit
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_caonly
 run SCRIPTS=ca/ca-tools.user.js PROG=PHP python3 run_mock.py flow_php
 run SCRIPTS=ls-forms.user.js,ca/ca-tools.user.js python3 run_mock.py flow_both

@@ -225,9 +225,12 @@ def handle(route, req):
         # again in a new tab, so the practice copy answers with the note's page and moves the address there.)
         return H(prognote_html(pid).replace('<head>', '<head><script>history.replaceState(null, "", "/prognote/%d/edit");</script>' % pid, 1))
     m = re.match(r'^/client/index/(\d+)$', path)
-    if m: return H('<a href="/listnote/%s/create/prognote/edit?episodeId=9%s">New note</a>' % (m.group(1), m.group(1)) +
-                   # the chart's New note menu item for the Continued Stay form (2.7.0; live 581 on 15 Dec 2026)
-                   '<span data-url="https://chtc.lightningstep.com/formdata/createfromclient/581/%s?clientId=%s">Continued Stay Review WebPass</span>' % (m.group(1), m.group(1)))
+    if m:
+        frag = ('<a href="/listnote/%s/create/prognote/edit?episodeId=9%s">New note</a>' % (m.group(1), m.group(1)) +
+                # the chart's New note menu item for the Continued Stay form (2.7.0; live 581 on 15 Dec 2026)
+                '<span data-url="https://chtc.lightningstep.com/formdata/createfromclient/581/%s?clientId=%s">Continued Stay Review WebPass</span>' % (m.group(1), m.group(1)))
+        # Opened as a page (flow_rowfit), the chart gets the full page so the script's chart buttons show.
+        return H(page_html('Chart', frag) if req.resource_type == 'document' else frag)
     if req.method == 'POST': return J({'data': []})
     return H(page_html('Page'))
 

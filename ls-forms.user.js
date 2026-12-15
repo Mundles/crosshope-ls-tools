@@ -90,6 +90,7 @@
   var sel = 'LOCUS Assessment WebPass';
   try { sel = localStorage.getItem('lsfp-form') || sel; } catch (e) {}
   if (!FORMS.some(function (x) { return x[1] === sel; })) sel = 'LOCUS Assessment WebPass';
+  var remembered = sel; // 2.7.0: the form Open a form starts on (Continued Stay doesn't change it)
 
   // Never print the button or the box.
   var st = document.createElement('style');
@@ -106,8 +107,9 @@
   btn.style.position = 'static'; btn.style.boxShadow = 'none';
   var bar = document.createElement('div');
   bar.id = 'lsfp-bar';
-  bar.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;display:flex;gap:8px;border-radius:24px';
-  var mk = function (id, label, color, fn) { var b = document.createElement('button'); b.id = id; b.type = 'button'; b.textContent = label; b.style.cssText = 'background:' + color + ';color:#fff;border:0;border-radius:24px;padding:11px 18px;font:600 15px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)'; b.onclick = fn; return b; };
+  // 2.7.0: on a narrow screen the row wraps onto a second line above (Open a form stays bottom right).
+  bar.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;max-width:calc(100vw - 36px);border-radius:24px';
+  var mk = function (id, label, color, fn) { var b = document.createElement('button'); b.id = id; b.type = 'button'; b.textContent = label; b.style.cssText = 'background:' + color + ';color:#fff;border:0;border-radius:24px;padding:11px 18px;font:600 15px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25);white-space:nowrap'; b.onclick = fn; return b; };
   if (/\/(client\/index|inquiry\/show)\/\d+/.test(location.pathname)) {
     bar.appendChild(mk('lsnp-ready', 'Ready for Assessment', '#7c3aed', function () { NP.readyCheck(); }));
     bar.appendChild(mk('lslc-loc', 'Level of care', '#b45309', function () { LC.openLoc(); }));
@@ -146,6 +148,9 @@
   caBtn.title = 'Run the day\'s group: attendance, one group note for everyone, then individual notes. Saves, never signs.';
   caBtn.style.cssText += ';position:fixed;right:18px;bottom:76px;z-index:2147483646;font-size:18px;padding:14px 26px;border-radius:28px';
   document.body.appendChild(caBtn);
+  // 2.7.0: keep it just above the row, even when the row wraps onto two lines.
+  var caPlace = function () { try { if (caBtn.parentNode !== document.body) return; var h = bar.offsetHeight; if (h) caBtn.style.bottom = (18 + h + 12) + 'px'; } catch (e) {} };
+  caPlace(); setTimeout(caPlace, 600); window.addEventListener('resize', caPlace);
   }
 
   // ROI picker: type a patient's name, pick them, click Create ROI. That makes
@@ -305,8 +310,7 @@
     var old = document.getElementById('lsfp');
     if (old) { old.remove(); return; }
     // 2.7.0: start from the remembered form, so a Continued Stay box that was closed doesn't stick on this page.
-    try { sel = localStorage.getItem('lsfp-form') || 'LOCUS Assessment WebPass'; } catch (e) { sel = 'LOCUS Assessment WebPass'; }
-    if (!FORMS.some(function (x) { return x[1] === sel; })) sel = 'LOCUS Assessment WebPass';
+    sel = remembered;
     openPicker();
   }
 
@@ -331,7 +335,8 @@
         var on = x[1] === sel;
         b.style.cssText = 'padding:7px 10px;border-radius:8px;cursor:pointer;font-size:14px;border:2px solid #1a73e8;background:' + (on ? '#1a73e8;color:#fff' : '#fff;color:#1a73e8');
         b.onclick = function () {
-          sel = x[1];
+          if (sel === x[1]) { $('lsfpq').focus(); return; } // already chosen: nothing to remember (2.7.0)
+          sel = x[1]; remembered = sel;
           try { localStorage.setItem('lsfp-form', sel); } catch (e) {}
           drawForms(); $('lsfpq').focus();
         };
@@ -348,13 +353,14 @@
       headers: { 'X-CSRF-TOKEN': t, 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
       body: '_token=' + encodeURIComponent(t) + '&draw=1&start=0&length=2000&programfilter%5B%5D=0'
     }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!box.isConnected) return; // closed or replaced while loading (2.7.0)
       rows = (j.data || []).map(function (r) {
         var a = String(r.name || '').match(/<a\b[^>]*>([\s\S]*?)<\/a>/i);
         return { c: r.client_id, n: strip(a ? a[1] : r.lnamefname), m: strip(r.mrn), p: strip(r.pgmname), l: strip(r.location) };
       });
       $('lsfpm').textContent = rows.length + ' patients on the census. Type a name, then click the patient (or press Enter).';
       draw();
-    }).catch(function () { $('lsfpm').textContent = 'Could not load the census. Make sure you are signed in to LightningStep.'; });
+    }).catch(function () { if (box.isConnected) $('lsfpm').textContent = 'Could not load the census. Make sure you are signed in to LightningStep.'; });
 
     function matches() {
       var q = $('lsfpq').value.toLowerCase().trim();
@@ -384,23 +390,25 @@
     setTimeout(function () { $('lsfpq').focus(); }, 50);
 
     function go(r) {
-      var label = FORMS.filter(function (x) { return x[1] === sel; })[0][0];
+      var form = sel; // 2.7.0: the form chosen when the patient is picked, even if the box changes while the chart loads
+      var label = FORMS.filter(function (x) { return x[1] === form; })[0][0];
       $('lsfpm').textContent = 'Opening ' + label + ' for ' + r.n + '...';
       $('lsfpr').innerHTML = '';
       fetch('/client/index/' + r.c, { credentials: 'same-origin' }).then(function (x) { return x.text(); }).then(function (h) {
+        if (!box.isConnected) return; // closed or replaced while the chart loaded: go nowhere
         var url = null;
-        if (sel === '#note') { url = (h.match(/\/listnote\/\d+\/create\/prognote\/edit\?episodeId=\d+/) || [])[0]; }
-        else if (sel === '#tpr') {
+        if (form === '#note') { url = (h.match(/\/listnote\/\d+\/create\/prognote\/edit\?episodeId=\d+/) || [])[0]; }
+        else if (form === '#tpr') {
           url = (h.match(/\/txplan\/create\/\d+\/1\?episodeId=\d+/) || [])[0];
           if (!url) { $('lsfpm').textContent = r.n + ' has no treatment plan yet, so there is nothing to review. Start a Treatment Plan from the chart first.'; return; }
         } else {
           var d = new DOMParser().parseFromString(h, 'text/html');
-          var el = [].slice.call(d.querySelectorAll('[data-url]')).filter(function (e) { return strip(e.textContent) === sel; })[0];
+          var el = [].slice.call(d.querySelectorAll('[data-url]')).filter(function (e) { return strip(e.textContent) === form; })[0];
           url = el && el.getAttribute('data-url');
         }
         if (!url) { $('lsfpm').textContent = 'Could not find ' + label + ' on ' + r.n + '\'s chart.'; return; }
         location.href = url;
-      }).catch(function () { $('lsfpm').textContent = 'Could not open the chart.'; });
+      }).catch(function () { if (box.isConnected) $('lsfpm').textContent = 'Could not open the chart.'; });
     }
   }
 
