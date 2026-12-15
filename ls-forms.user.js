@@ -304,6 +304,9 @@
   function togglePicker() {
     var old = document.getElementById('lsfp');
     if (old) { old.remove(); return; }
+    // 2.7.0: start from the remembered form, so a Continued Stay box that was closed doesn't stick on this page.
+    try { sel = localStorage.getItem('lsfp-form') || 'LOCUS Assessment WebPass'; } catch (e) { sel = 'LOCUS Assessment WebPass'; }
+    if (!FORMS.some(function (x) { return x[1] === sel; })) sel = 'LOCUS Assessment WebPass';
     openPicker();
   }
 
