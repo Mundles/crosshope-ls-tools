@@ -96,7 +96,7 @@
 
   // Never print the button or the box.
   var st = document.createElement('style');
-  st.textContent = '@media print{#lsfp-bar,#lsfp,#lscs-choose,#lsnp,#lslc,#lstp,#lstprd,#lsroi,#lsga,#lsca,#lsca-bar,#lsca-btn,#lsrv,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
+  st.textContent = '@media print{#lsfp-bar,#lsfp,#lscs-choose,#lsnp,#lslc,#lslc-notebar,#lstp,#lstprd,#lsroi,#lsga,#lsca,#lsca-bar,#lsca-btn,#lsrv,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
   document.head.appendChild(st);
 
   var btn = document.createElement('button');
@@ -1601,6 +1601,7 @@ var LC = (function () {
     var m = location.pathname.match(/\/groupnote\/(\d+)\/edit/);
     if (!m) return;
     var bar = document.createElement('div');
+    bar.id = 'lslc-notebar'; // 2.8.1: so the double-click guard covers it and print hides it
     bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483645;padding:10px 16px;font:600 15px system-ui,"Segoe UI",sans-serif;color:#fff;display:flex;gap:10px;align-items:center;flex-wrap:wrap';
     if (m[1] === String(s.newNote)) {
       bar.style.background = '#166534';
@@ -3213,19 +3214,18 @@ var CA = (function () {
 // Found 15 Dec by the reviewer: a double-click on a Continued Stay choice opened the picker with the first click, and
 // the second click pressed whatever form button had just appeared under the pointer. Any of our buttons that swaps in
 // a new screen in the same spot can do that, and so can one that closes a box over LightningStep's own page. So after
-// a click on one of our buttons or links, the rest of that double-click (the second click and the dblclick) goes
-// nowhere, wherever it lands. Single clicks, keyboard presses and LightningStep's own double-clicks are untouched.
+// a click in one of our boxes or bars, the second click and the dblclick of that double-click are ignored, wherever
+// they land (the second mousedown still happens, so focus can move). Single clicks, keyboard presses and
+// LightningStep's own double-clicks are untouched.
 // It's in C.A. Tools too (tools/build-ca.py copies this part), and it installs once per page if both scripts run.
 var DCG = (function () {
   var OURS = '#lsfp-bar,#lsfp,#lscs-choose,#lscs-btn,#lsltr-btn,[id^="lsnp"],[id^="lslc"],[id^="lstp"],[id^="lsroi"],' +
     '[id^="lsga"],[id^="lsca"],[id^="lsrv"],[id^="lskw"],.lskw-box,[id^="lsdg"]';
-  var CLICKABLE = 'button,a,[role="button"],input[type="button"],input[type="submit"],input[type="checkbox"],input[type="radio"],label';
   var WINDOW = 800; // ms: a double-click that started on one of our buttons
   var armed = 0;
-  function ours(t) {
-    var c = t && t.closest && t.closest(CLICKABLE);
-    return !!(c && c.closest(OURS));
-  }
+  // Any click inside our boxes and bars arms it, not only buttons: the picker's patient rows are plain rows
+  // (review 15 Dec: a double-click on a row let the second click reach the chart while it was loading).
+  function ours(t) { return !!(t && t.closest && t.closest(OURS)); }
   function onClick(e) {
     if (e.detail >= 2 && Date.now() - armed < WINDOW) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     armed = (e.detail === 1 && ours(e.target)) ? Date.now() : 0;
@@ -4116,16 +4116,23 @@ var DG = (function () {
     return b;
   }
 
+  // 2.8.1 (review 15 Dec): a double-click on the side-menu link ran this twice, and both could open the create link,
+  // which makes today's group on open: two groups. One check at a time; a second click while it runs does nothing.
+  var busy = 0;
   async function check(href, name) {
+    if (busy && Date.now() - busy < 20000) return;
+    busy = Date.now();
     modal('<b>Checking today\'s groups…</b>', []);
     var list;
     try { list = sameName(await sessionsOn(todayCT()), name); }
     catch (e) {
+      busy = 0;
       modal('<b style="color:#b91c1c">Couldn\'t check whether today\'s ' + esc(name) + ' group already exists.</b><br>' + esc(e.message) + '. Nothing was made.',
         [['Try again', function () { check(href, name); }, '#1a73e8'], ['Cancel']]);
       return;
     }
-    if (!list.length) { location.href = href; return; }
+    if (!list.length) { location.href = href; return; } // stays busy: the page is leaving
+    busy = 0;
     var x = list[0];
     modal('<b style="font-size:17px;color:#b91c1c">Today\'s ' + esc(name) + ' group is already set up.</b>' +
       '<div style="margin-top:8px">Provider: ' + esc(x.provider || 'none') + '. Making another one would put a second note on the same patients.</div>' +
@@ -4144,6 +4151,7 @@ var DG = (function () {
       if (!a) return;
       var m = (a.getAttribute('href') || '').match(/\/groupsession\/create\/(\d+)/); if (!m) return;
       e.preventDefault(); e.stopImmediatePropagation();
+      if (e.detail >= 2) return; // 2.8.1: the second click of a double-click never opens it again
       check(a.getAttribute('href'), a.textContent);
     }, true);
     // Middle-click or "open in new tab" would skip the check: make those links plain clicks.
