@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.7.0
-// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word). 2.6.0: keeps what she types on LightningStep's own note and form pages (saves each box when she pauses, warns before leaving, puts back what didn't save) and shows "Pick up where you left off". 2.7.0: Continued Stay button (opens the Continued Stay Review WebPass form for Jen's Lucet continued stay requests).
+// @version      2.8.0
+// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word). 2.6.0: keeps what she types on LightningStep's own note and form pages (saves each box when she pauses, warns before leaving, puts back what didn't save) and shows "Pick up where you left off". 2.7.0: Continued Stay button (opens the Continued Stay Review WebPass form for Jen's Lucet continued stay requests). 2.8.0: Continued Stay asks Mental health (LOCUS) or Substance use (ASAM) and opens the matching form.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @match        https://restaurabh.sharepoint.com/sites/RestauraBH/*
@@ -79,7 +79,8 @@
     ['SUD Biopsych', 'Biopsychosocial Assessment AR'],
     ['LOCUS', 'LOCUS Assessment WebPass'],
     ['ASAM', 'ASAM Reassessment'],
-    ['Continued Stay', 'Continued Stay Review WebPass'],
+    ['Continued Stay (MH)', 'Continued Stay Review WebPass'],
+    ['Continued Stay (ASAM)', 'Continued Stay Review WebPass ASAM'],
     ['CIWA-Ar', 'Custom CIWA AR Assessment'],
     ['COWS', 'Custom COWS Assessment'],
     ['C-SSRS + Safety Plan', 'CSSRS Screener with Safety Plan'],
@@ -94,7 +95,7 @@
 
   // Never print the button or the box.
   var st = document.createElement('style');
-  st.textContent = '@media print{#lsfp-bar,#lsfp,#lsnp,#lslc,#lstp,#lstprd,#lsroi,#lsga,#lsca,#lsca-bar,#lsca-btn,#lsrv,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
+  st.textContent = '@media print{#lsfp-bar,#lsfp,#lscs-choose,#lsnp,#lslc,#lstp,#lstprd,#lsroi,#lsga,#lsca,#lsca-bar,#lsca-btn,#lsrv,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
   document.head.appendChild(st);
 
   var btn = document.createElement('button');
@@ -124,15 +125,46 @@
   var tpBtn = mk('lstp-btn', 'Treatment plans', '#0e7490', function () { TP.open(); });
   bar.appendChild(tpBtn);
   setTimeout(function () { try { TP.badge(tpBtn); } catch (e) {} }, 1500);
-  // Continued Stay (2.7.0): opens the picker with the Continued Stay Review WebPass form chosen, for Jen's
-  // Lucet continued stay requests. It doesn't change the form Open a form remembers for next time.
-  var csBtn = mk('lscs-btn', 'Continued Stay', '#0369a1', function () {
-    var old = document.getElementById('lsfp');
-    if (old) old.remove();
-    sel = 'Continued Stay Review WebPass';
-    openPicker();
-  });
-  csBtn.title = 'For Jen\'s Lucet continued stay requests. Type the patient\'s name and the Continued Stay Review WebPass form opens on their chart.';
+  // Continued Stay (2.7.0, 2.8.0): asks Mental health (LOCUS) or Substance use (ASAM), then opens the picker with
+  // that Continued Stay Review WebPass form chosen, for Jen's Lucet continued stay requests. Lucet asks different
+  // questions for the two, so there's a form for each. It doesn't change the form Open a form remembers.
+  var CS_FORMS = [['Mental health (LOCUS)', 'Continued Stay Review WebPass'], ['Substance use (ASAM)', 'Continued Stay Review WebPass ASAM']];
+  function openCsChooser() {
+    var open = document.getElementById('lsfp');
+    if (open) open.remove();
+    var prev = document.getElementById('lscs-choose');
+    if (prev) { prev.remove(); return; }
+    var box = document.createElement('div');
+    box.id = 'lscs-choose';
+    box.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid #0369a1;border-radius:12px;padding:16px;width:min(480px,94vw);font:16px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
+    var top = document.createElement('div');
+    top.style.cssText = 'display:flex;justify-content:space-between;align-items:center';
+    var ttl = document.createElement('b'); ttl.style.fontSize = '18px'; ttl.textContent = 'Continued stay: which form?';
+    var x = document.createElement('button'); x.id = 'lscs-x'; x.type = 'button'; x.title = 'Close'; x.textContent = '\u00d7';
+    x.style.cssText = 'font-size:22px;border:0;background:none;cursor:pointer';
+    top.appendChild(ttl); top.appendChild(x);
+    var help = document.createElement('div');
+    help.style.cssText = 'margin:8px 0 12px;color:#444;font-size:14px';
+    help.textContent = 'Pick the one that matches the patient\'s auth: LOCUS for mental health, ASAM for substance use.';
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap';
+    var close = function () { box.remove(); document.removeEventListener('keydown', onKey, true); };
+    var onKey = function (e) { if (e.key === 'Escape') close(); };
+    CS_FORMS.forEach(function (f, i) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'lscs-pick'; b.setAttribute('data-form', f[1]); b.textContent = f[0];
+      b.style.cssText = 'flex:1 1 180px;padding:12px 14px;border-radius:10px;border:2px solid #0369a1;background:' + (i ? '#fff;color:#0369a1' : '#0369a1;color:#fff') + ';font:600 15px system-ui,"Segoe UI",sans-serif;cursor:pointer';
+      b.onclick = function () { close(); sel = f[1]; openPicker(); };
+      row.appendChild(b);
+    });
+    x.onclick = close;
+    document.addEventListener('keydown', onKey, true);
+    box.appendChild(top); box.appendChild(help); box.appendChild(row);
+    document.body.appendChild(box);
+    try { row.firstChild.focus(); } catch (e) {}
+  }
+  var csBtn = mk('lscs-btn', 'Continued Stay', '#0369a1', function () { openCsChooser(); });
+  csBtn.title = 'For Jen\'s Lucet continued stay requests. Pick Mental health or Substance use, type the patient\'s name, and that Continued Stay Review WebPass form opens on their chart.';
   bar.appendChild(csBtn);
   bar.appendChild(mk('lsltr-btn', 'New letter', '#1e3a8a', function () {
     // Opens a fresh copy of the CrossHope letterhead in Word for the web.
@@ -307,6 +339,8 @@
   }
 
   function togglePicker() {
+    var ch = document.getElementById('lscs-choose');
+    if (ch) ch.remove(); // 2.8.0: Open a form closes a Continued Stay question that's still open
     var old = document.getElementById('lsfp');
     if (old) { old.remove(); return; }
     // 2.7.0: start from the remembered form, so a Continued Stay box that was closed doesn't stick on this page.
