@@ -32,7 +32,7 @@ header = f"""// ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
 // @version      {version}
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. Built from ls-forms.user.js by tools/build-ca.py.
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -80,6 +80,7 @@ if (document.querySelector('meta[name="csrf-token"]') && !/^\\/(login|password|s
   try { DG.hook(); } catch (e) {}
   setTimeout(function () { try { DG.sessionPage(); } catch (e) {} }, 800);
 }
+try { DCG.start(); } catch (e) {}
 try { CA.pageHook(); } catch (e) {}
 try { KW.start(); } catch (e) {}
 })();

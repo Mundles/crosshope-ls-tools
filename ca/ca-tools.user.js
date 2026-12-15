@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.8.0
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. Built from ls-forms.user.js by tools/build-ca.py.
+// @version      2.8.1
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -1403,6 +1403,39 @@ var CA = (function () {
 })();
 
 
+// ---------- Double-click guard (2.8.1, 15 Dec 2026) ----------
+// Found 15 Dec by the reviewer: a double-click on a Continued Stay choice opened the picker with the first click, and
+// the second click pressed whatever form button had just appeared under the pointer. Any of our buttons that swaps in
+// a new screen in the same spot can do that, and so can one that closes a box over LightningStep's own page. So after
+// a click on one of our buttons or links, the rest of that double-click (the second click and the dblclick) goes
+// nowhere, wherever it lands. Single clicks, keyboard presses and LightningStep's own double-clicks are untouched.
+// It's in C.A. Tools too (tools/build-ca.py copies this part), and it installs once per page if both scripts run.
+var DCG = (function () {
+  var OURS = '#lsfp-bar,#lsfp,#lscs-choose,#lscs-btn,#lsltr-btn,[id^="lsnp"],[id^="lslc"],[id^="lstp"],[id^="lsroi"],' +
+    '[id^="lsga"],[id^="lsca"],[id^="lsrv"],[id^="lskw"],.lskw-box,[id^="lsdg"]';
+  var CLICKABLE = 'button,a,[role="button"],input[type="button"],input[type="submit"],input[type="checkbox"],input[type="radio"],label';
+  var WINDOW = 800; // ms: a double-click that started on one of our buttons
+  var armed = 0;
+  function ours(t) {
+    var c = t && t.closest && t.closest(CLICKABLE);
+    return !!(c && c.closest(OURS));
+  }
+  function onClick(e) {
+    if (e.detail >= 2 && Date.now() - armed < WINDOW) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    armed = (e.detail === 1 && ours(e.target)) ? Date.now() : 0;
+  }
+  function onDbl(e) {
+    if (Date.now() - armed < WINDOW) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }
+  function start() {
+    if (window.__chDblGuard) return;
+    window.__chDblGuard = true;
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('dblclick', onDbl, true);
+  }
+  return { start: start, _t: { ours: ours } };
+})();
+
 // ---------- Keeps her writing on LightningStep's own pages (2.6.0, 10 Dec 2026) ----------
 // Mendy, 10 Dec: autosave in every part of the buttons, and pick up where you left off.
 // Found live 10 Dec on Demo W. (Connie's login, test note 1796):
@@ -2053,6 +2086,7 @@ if (document.querySelector('meta[name="csrf-token"]') && !/^\/(login|password|se
   try { DG.hook(); } catch (e) {}
   setTimeout(function () { try { DG.sessionPage(); } catch (e) {} }, 800);
 }
+try { DCG.start(); } catch (e) {}
 try { CA.pageHook(); } catch (e) {}
 try { KW.start(); } catch (e) {}
 })();
