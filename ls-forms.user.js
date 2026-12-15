@@ -90,7 +90,8 @@
   ];
   var sel = 'LOCUS Assessment WebPass';
   try { sel = localStorage.getItem('lsfp-form') || sel; } catch (e) {}
-  if (!FORMS.some(function (x) { return x[1] === sel; })) sel = 'LOCUS Assessment WebPass';
+  var isCs = function (t) { return /^Continued Stay Review WebPass/.test(t); }; // 2.8.0: never the remembered form
+  if (!FORMS.some(function (x) { return x[1] === sel; }) || isCs(sel)) sel = 'LOCUS Assessment WebPass';
   var remembered = sel; // 2.7.0: the form Open a form starts on (Continued Stay doesn't change it)
 
   // Never print the button or the box.
@@ -129,13 +130,23 @@
   // that Continued Stay Review WebPass form chosen, for Jen's Lucet continued stay requests. Lucet asks different
   // questions for the two, so there's a form for each. It doesn't change the form Open a form remembers.
   var CS_FORMS = [['Mental health (LOCUS)', 'Continued Stay Review WebPass'], ['Substance use (ASAM)', 'Continued Stay Review WebPass ASAM']];
+  var csKey = null;
+  // 2.8.0: one close for every path (x, Escape, a choice, the button again, Open a form), so the Escape listener always goes.
+  function closeCsChooser() {
+    var b = document.getElementById('lscs-choose');
+    if (b) b.remove();
+    if (csKey) { document.removeEventListener('keydown', csKey, true); csKey = null; }
+  }
   function openCsChooser() {
+    var prev = document.getElementById('lscs-choose');
+    // A double-click on Continued Stay used to open the question and close it again.
+    if (prev && Date.now() - Number(prev.getAttribute('data-t') || 0) < 600) return;
     var open = document.getElementById('lsfp');
     if (open) open.remove();
-    var prev = document.getElementById('lscs-choose');
-    if (prev) { prev.remove(); return; }
+    if (prev) { closeCsChooser(); return; }
     var box = document.createElement('div');
     box.id = 'lscs-choose';
+    box.setAttribute('data-t', String(Date.now()));
     box.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid #0369a1;border-radius:12px;padding:16px;width:min(480px,94vw);font:16px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
     var top = document.createElement('div');
     top.style.cssText = 'display:flex;justify-content:space-between;align-items:center';
@@ -148,16 +159,17 @@
     help.textContent = 'Pick the one that matches the patient\'s auth: LOCUS for mental health, ASAM for substance use.';
     var row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap';
-    var close = function () { box.remove(); document.removeEventListener('keydown', onKey, true); };
+    var close = closeCsChooser;
     var onKey = function (e) { if (e.key === 'Escape') close(); };
     CS_FORMS.forEach(function (f, i) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'lscs-pick'; b.setAttribute('data-form', f[1]); b.textContent = f[0];
       b.style.cssText = 'flex:1 1 180px;padding:12px 14px;border-radius:10px;border:2px solid #0369a1;background:' + (i ? '#fff;color:#0369a1' : '#0369a1;color:#fff') + ';font:600 15px system-ui,"Segoe UI",sans-serif;cursor:pointer';
-      b.onclick = function () { close(); sel = f[1]; openPicker(); };
+      b.onclick = function () { close(); sel = f[1]; openPicker(true); };
       row.appendChild(b);
     });
     x.onclick = close;
+    csKey = onKey;
     document.addEventListener('keydown', onKey, true);
     box.appendChild(top); box.appendChild(help); box.appendChild(row);
     document.body.appendChild(box);
@@ -339,8 +351,7 @@
   }
 
   function togglePicker() {
-    var ch = document.getElementById('lscs-choose');
-    if (ch) ch.remove(); // 2.8.0: Open a form closes a Continued Stay question that's still open
+    closeCsChooser(); // 2.8.0: Open a form closes a Continued Stay question that's still open
     var old = document.getElementById('lsfp');
     if (old) { old.remove(); return; }
     // 2.7.0: start from the remembered form, so a Continued Stay box that was closed doesn't stick on this page.
@@ -348,7 +359,10 @@
     openPicker();
   }
 
-  function openPicker() {
+  function openPicker(fromCs) {
+    // 2.8.0: opened from a Continued Stay choice, the picker ignores form clicks for a moment, so the second
+    // click of a double-click on the choice can't land on a form button and switch forms.
+    var guardUntil = fromCs ? Date.now() + 600 : 0;
     var box = document.createElement('div');
     box.id = 'lsfp';
     box.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid #1a73e8;border-radius:12px;padding:16px;width:min(560px,94vw);max-height:80vh;overflow:auto;font:16px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 8px 30px rgba(0,0,0,.3)';
@@ -369,9 +383,13 @@
         var on = x[1] === sel;
         b.style.cssText = 'padding:7px 10px;border-radius:8px;cursor:pointer;font-size:14px;border:2px solid #1a73e8;background:' + (on ? '#1a73e8;color:#fff' : '#fff;color:#1a73e8');
         b.onclick = function () {
+          if (Date.now() < guardUntil) return; // second click of a double-click on a Continued Stay choice (2.8.0)
           if (sel === x[1]) { $('lsfpq').focus(); return; } // already chosen: nothing to remember (2.7.0)
-          sel = x[1]; remembered = sel;
-          try { localStorage.setItem('lsfp-form', sel); } catch (e) {}
+          sel = x[1];
+          if (!isCs(sel)) { // 2.8.0: switching to a Continued Stay form here doesn't become the remembered form
+            remembered = sel;
+            try { localStorage.setItem('lsfp-form', sel); } catch (e) {}
+          }
           drawForms(); $('lsfpq').focus();
         };
         f.appendChild(b);

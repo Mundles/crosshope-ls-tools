@@ -10,7 +10,7 @@ people (19 with `MANY=1`, a full PHP day), so the C.A. panel and Review & sign c
 | `flow_php` (`PROG=PHP`) | A PHP day: real PHP notes store service 0 and are not refused (2.5.3), and every note save sends service 0 back unchanged |
 | `flow_existing` | Notes that already have text: own-shape notes rewritten, hand-written kept, a note naming the other program's service refused |
 | `flow_ind` | Start individual note opens the new-note address in a new tab |
-| `flow_cs` | Continued Stay button (2.8.0): asks Mental health or Substance use, closes on Escape, x, the button or Open a form, opens the picker on the chosen form, goes to the ASAM form's create link, and leaves the form Open a form remembers alone |
+| `flow_cs` | Continued Stay button (2.8.0): asks Mental health or Substance use; closes on Escape, x, the button or Open a form with no Escape listener left behind; a double-click on the button leaves it open and a double-click on a choice stays on that form; switching to the other Continued Stay form inside the picker isn't remembered; goes to the MH form's (588) and the ASAM form's (589) create links (the practice chart lists ASAM first); leaves the form Open a form remembers alone |
 | `flow_rowfit` | Connie's button row (2.7.0) on a chart page and home at 1920 to 1280 px: no button text wraps, the row stays on screen, for C.A. sits above it, Open a form stays bottom right |
 | `flow_caonly`, `flow_both` | C.A. Tools alone shows one button, in the middle of the top bar (20px, panel opens below it; bottom right on a page with no top bar); with LS Forms installed too, still one button |
 | `flow_badge` | Count on Connie's Review & sign button (2.5.5): group notes waiting for her Sign and lock; red with the age once one is from a past day |

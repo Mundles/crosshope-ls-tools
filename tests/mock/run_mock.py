@@ -227,9 +227,10 @@ def handle(route, req):
     m = re.match(r'^/client/index/(\d+)$', path)
     if m:
         frag = ('<a href="/listnote/%s/create/prognote/edit?episodeId=9%s">New note</a>' % (m.group(1), m.group(1)) +
-                # the chart's New note menu items for the two Continued Stay forms (2.8.0; live 582 and 586 on 15 Dec 2026)
-                '<span data-url="https://chtc.lightningstep.com/formdata/createfromclient/582/%s?clientId=%s">Continued Stay Review WebPass</span>' % (m.group(1), m.group(1)) +
-                '<span data-url="https://chtc.lightningstep.com/formdata/createfromclient/586/%s?clientId=%s">Continued Stay Review WebPass ASAM</span>' % (m.group(1), m.group(1)))
+                # the chart's New note menu items for the two Continued Stay forms (2.8.0; live 588 and 589 on 15 Dec 2026).
+                # ASAM is listed first so a name match that only checks the start would pick the wrong form.
+                '<span data-url="https://chtc.lightningstep.com/formdata/createfromclient/589/%s?clientId=%s">Continued Stay Review WebPass ASAM</span>' % (m.group(1), m.group(1)) +
+                '<span data-url="https://chtc.lightningstep.com/formdata/createfromclient/588/%s?clientId=%s">Continued Stay Review WebPass</span>' % (m.group(1), m.group(1)))
         # Opened as a page (flow_rowfit), the chart gets the full page so the script's chart buttons show.
         return H(page_html('Chart', frag) if req.resource_type == 'document' else frag)
     if req.method == 'POST': return J({'data': []})
