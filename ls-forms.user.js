@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.9.1
-// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word). 2.6.0: keeps what she types on LightningStep's own note and form pages (saves each box when she pauses, warns before leaving, puts back what didn't save) and shows "Pick up where you left off". 2.7.0: Continued Stay button (opens the Continued Stay Review WebPass form for Jen's Lucet continued stay requests). 2.8.0: Continued Stay asks Mental health (LOCUS) or Substance use (ASAM) and opens the matching form. 2.8.1: a double-click on any of our buttons counts as one click. 2.9.0: for C.A. asks why someone wasn't there (a reason dropdown) and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept; step 1 shows the reason already on each saved absence.
+// @version      2.9.2
+// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word). 2.6.0: keeps what she types on LightningStep's own note and form pages (saves each box when she pauses, warns before leaving, puts back what didn't save) and shows "Pick up where you left off". 2.7.0: Continued Stay button (opens the Continued Stay Review WebPass form for Jen's Lucet continued stay requests). 2.8.0: Continued Stay asks Mental health (LOCUS) or Substance use (ASAM) and opens the matching form. 2.8.1: a double-click on any of our buttons counts as one click. 2.9.0: for C.A. asks why someone wasn't there (a reason dropdown) and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept; step 1 shows the reason already on each saved absence. 2.9.2: review fixes (an excused reason never lands on an unexcused note, Keep mine keeps her reason, a step-1 pick saves at once).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @match        https://restaurabh.sharepoint.com/sites/RestauraBH/*
@@ -2270,7 +2270,7 @@ var CA = (function () {
   function isAbs(d) { return ABS_RE.test(strip(d)); }
   function absMark(d) { var m = strip(d).match(ABS_RE); return m ? (/^un/i.test(m[1]) ? 3 : 2) : 0; }
   function absReason(d) { var m = strip(d).match(ABS_RE); return m && m[2] ? m[2].trim() : ''; }
-  function cleanReason(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim().slice(0, 100); }
+  function cleanReason(v) { return String(v == null ? '' : v).replace(/[<>]/g, '').replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim().slice(0, 100); } // 2.9.2: no < > (they don't come back)
   // The reason for someone not there: a pick in this panel that hasn't reached the note yet (blank = picked "Not known
   // yet"), else what their note says for the same mark (so a reason Tamara added is never wiped).
   // 2.9.1 (live test 17 Dec 2026): a pick waits only until it is on the note. Then the note is what counts, so a reason
@@ -2282,8 +2282,10 @@ var CA = (function () {
   // What the note says: read in step 2 (info), or looked at in step 1 (peek). null = not read.
   function noteData(cid) { var n = st.notes[cid]; return n && n.info ? n.info.data : n && typeof n.peek === 'string' ? n.peek : null; }
   function reasonOf(cid, mark, dr) {
-    var R = (dr || draft()).reasons || {};
-    if (own(R, cid)) return cleanReason(R[cid]);
+    var d = dr || draft(), R = d.reasons || {};
+    // 2.9.2 (review): a pick made for another mark, or an excused reason on someone unexcused (and the other way), is
+    // never used: the note's own reason counts then.
+    if (own(R, cid) && !(own(d.rmark, cid) && d.rmark[cid] && d.rmark[cid] !== mark) && (REASONS[mark === 2 ? 3 : 2] || []).indexOf(cleanReason(R[cid])) < 0) return cleanReason(R[cid]);
     var t = noteData(cid); return t !== null && absMark(t) === mark ? absReason(t) : '';
   }
   function markOf(cid) { if (st.want[cid]) return st.want[cid]; var r = people().filter(function (x) { return x.clientId === cid; })[0]; return r ? r.mark || 0 : 0; }
@@ -2314,17 +2316,34 @@ var CA = (function () {
   }
   function reasonPick(cid, t) {
     var cur = reasonOf(cid, t), list = REASONS[t] || [], other = !!cur && list.indexOf(cur) < 0, typing = other || !!st.otherOpen[cid];
-    return '<span style="font-size:14px;color:#374151">Reason <select data-reason="' + cid + '" style="font-size:14px">' +
+    // 2.9.2 (review): step 1 waits until it has read what the note says, so a pick is never made against a reason it hasn't seen
+    var r0 = byClient(cid), reading = st.step === 1 && r0 && r0.noteId && (r0.mark === 2 || r0.mark === 3) && noteData(cid) === null && !(st.notes[cid] || {}).peekErr;
+    var n0 = st.notes[cid] || {};
+    if (st.step === 1 && r0 && r0.mark === t && n0.peekSigned) { var w0 = cur || absReason(noteData(cid) || ''); return '<span style="font-size:14px;color:#374151">Signed. ' + (w0 ? 'Reason on it: ' + esc(w0) : 'No reason on it') + '</span>'; }
+    return '<span style="font-size:14px;color:#374151">Reason <select data-reason="' + cid + '" data-mark="' + t + '"' + (reading ? ' disabled title="Reading the note..."' : '') + ' style="font-size:14px">' +
       '<option value="">Not known yet</option>' + list.map(function (o) { return '<option' + (o === cur ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') +
       '<option value="*"' + (typing ? ' selected' : '') + '>Other (type it)</option></select>' +
-      (typing ? ' <input data-reason-other="' + cid + '" maxlength="100" value="' + esc(other ? cur : '') + '" placeholder="Type the reason" style="font-size:14px;padding:3px 6px;border:1px solid #bbb;border-radius:6px;min-width:220px">' : '') + '</span>';
+      (typing ? ' <input data-reason-other="' + cid + '" data-mark="' + t + '" maxlength="100" value="' + esc(other ? cur : '') + '" placeholder="Type the reason" style="font-size:14px;padding:3px 6px;border:1px solid #bbb;border-radius:6px;min-width:220px">' : '') + (reading ? ' <span style="font-size:12px;color:#777">reading the note...</span>' : '') + '</span>';
   }
   // Step 1 keeps the pick for the day (it goes on the note in step 2); step 2 saves it to the note at once.
-  function setReason(cid, v, saveNow) {
+  function setReason(cid, v, saveNow, shown) {
     var d = draft(); d.reasons = d.reasons || {}; d.rwas = d.rwas || {}; d.rmark = d.rmark || {};
     if (!own(d.rwas, cid)) { var t = noteData(cid); d.rwas[cid] = t === null ? null : absReason(t); } // 2.9.1
-    d.reasons[cid] = cleanReason(v); d.rmark[cid] = markOf(cid);
-    saveDraft(d); if (saveNow) queueSave(cid, 300); else draw();
+    d.reasons[cid] = cleanReason(v); d.rmark[cid] = shown || markOf(cid); // 2.9.2: the mark the box was shown for, not an unsaved click
+    AS.keptMsg = ''; // 2.9.2: a new pick clears the "Theirs is kept" line
+    saveDraft(d);
+    if (saveNow) { queueSave(cid, 300); return; }
+    draw();
+    // 2.9.2 (review): in step 1, a pick for someone already saved absent (no new mark waiting) goes on the note now,
+    // so closing the panel or changing the day can't lose it. A pick for a new mark waits for Save attendance.
+    var r = byClient(cid);
+    if (r && r.noteId && (r.mark === 2 || r.mark === 3) && (!st.want[cid] || st.want[cid] === r.mark) && (shown || r.mark) === r.mark) savePickNow(cid);
+  }
+  async function savePickNow(cid) {
+    var n = st.notes[cid] = st.notes[cid] || {};
+    if (!n.info) { await refill(); if (!n.info) { st.msg = '<span style="color:#b91c1c">' + esc((byClient(cid) || {}).short || '') + ': couldn\'t read the note, so the reason wasn\'t saved yet. Click Check again.</span>'; draw(); return; } }
+    if (n.part === undefined) n.part = 'N/A';
+    queueSave(cid, 0);
   }
   // 2.9.1: step 1 shows the reason already on each saved absence's note (Tamara's, or one picked earlier). A light read:
   // only the text, kept apart from step 2's own reads.
@@ -2332,7 +2351,8 @@ var CA = (function () {
     var gen = st.gen, list = absent().filter(function (r) { var n = st.notes[r.clientId]; return r.noteId && !(n && (n.info || typeof n.peek === 'string')); });
     if (!list.length) return;
     for (var i = 0; i < list.length; i++) {
-      try { var info = await readNote(list[i].noteId); if (gen !== st.gen) return; var n = st.notes[list[i].clientId] = st.notes[list[i].clientId] || {}; n.peek = info.data; } catch (e) {}
+      var n = st.notes[list[i].clientId] = st.notes[list[i].clientId] || {};
+      try { var info = await readNote(list[i].noteId); if (gen !== st.gen) return; n.peek = info.data; n.peekSigned = info.signed; n.peekErr = ''; } catch (e) { n.peekErr = e.message || String(e); } // 2.9.2: an unread note doesn't hold the box shut
     }
     if (gen === st.gen && st.step === 1) draw();
   }
@@ -2340,9 +2360,9 @@ var CA = (function () {
     [].forEach.call(document.querySelectorAll('#lsca [data-reason]'), function (sel) { sel.onchange = function () {
       var cid = Number(sel.getAttribute('data-reason'));
       if (sel.value === '*') { st.otherOpen[cid] = true; draw(); var i = document.querySelector('#lsca [data-reason-other="' + cid + '"]'); if (i) i.focus(); return; }
-      st.otherOpen[cid] = false; setReason(cid, sel.value, saveNow); if (saveNow) draw();
+      st.otherOpen[cid] = false; setReason(cid, sel.value, saveNow, Number(sel.getAttribute('data-mark')) || 0); if (saveNow) draw();
     }; });
-    [].forEach.call(document.querySelectorAll('#lsca [data-reason-other]'), function (i) { i.onchange = function () { setReason(Number(i.getAttribute('data-reason-other')), i.value, saveNow); }; });
+    [].forEach.call(document.querySelectorAll('#lsca [data-reason-other]'), function (i) { i.onchange = function () { setReason(Number(i.getAttribute('data-reason-other')), i.value, saveNow, Number(i.getAttribute('data-mark')) || 0); }; });
   }
   var OURS = /Individual participation and response\s*:/i;
   // A note in this panel's shape: the group part, then "Individual participation and response:" and the patient's line.
@@ -2504,7 +2524,7 @@ var CA = (function () {
     var body = $id('lsca-body'); if (!body) return;
     body.innerHTML = '<div style="color:#555;margin-top:10px">Reading LightningStep...</div>';
     // Check again reads every note fresh (choices like participation and objectives are kept).
-    Object.keys(st.notes).forEach(function (k) { delete st.notes[k].info; delete st.notes[k].peek; }); st.sess = null; st.shown = null; AS.err = ''; // 2.5.10 (2.9.1: and step 1's peeks)
+    Object.keys(st.notes).forEach(function (k) { delete st.notes[k].info; delete st.notes[k].peek; delete st.notes[k].peekSigned; delete st.notes[k].peekErr; }); st.sess = null; st.shown = null; AS.err = ''; // 2.5.10 (2.9.1: and step 1's peeks)
     adoptRescue(); // 2.6.1 review 2: another tab's unsaved writing for this day, if that tab has gone quiet
     try {
       if (await reload()) {
@@ -2928,6 +2948,7 @@ var CA = (function () {
       var n = st.notes[key];
       if (n) {
         n.info = c.now; n.seen = null;
+        if (own(dk.reasons, key)) { dk.rwas = dk.rwas || {}; dk.rwas[key] = absReason(c.now.data); saveDraft(dk); } // 2.9.2 (review): Keep mine keeps her reason too
         if (mine.text) n.replace = true;
         else { var sp2 = splitOurs(c.now.data); dk.lines = dk.lines || {}; dk.lines[key] = sp2 ? sp2.line : ''; saveDraft(dk); var ta = document.querySelector('#lsca [data-line="' + key + '"]'); if (ta) ta.value = dk.lines[key]; n.replace = false; }
         if (!mine.part) n.part = c.now.part || n.part;
@@ -3092,7 +3113,7 @@ var CA = (function () {
       if (!r.noteId || !info || info.signed || info.eie || wrongGroup(info, session())) return;
       var has = strip(info.data).length > 0, abs = isAbs(info.data), ours = OURS.test(info.data);
       if (r.mark === 1 && !group && !touched(r.clientId, dr)) return;
-      if (r.mark !== 1 && (isAbs(info.data) || !strip(info.data))) { var kept = stalePick(r, info, dr); if (kept) AS.kept.push(kept); } // 2.9.1
+      if (r.mark !== 1) { var kept = stalePick(r, info, dr); if (kept) AS.kept.push(kept); } // 2.9.1 (2.9.2: every absent note, not only blank or absence-line ones)
       // Text this panel wrote for the other mark (absent line on someone here, group note on someone absent) is
       // always replaced. Other text already there is kept unless the C.A. ticks Replace (only for someone here).
       var replace = !has || abs || (r.mark === 1 ? (!!n.replace || ownShape(info)) : ours);
