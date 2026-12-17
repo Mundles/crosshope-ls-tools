@@ -6,7 +6,7 @@ on:
 jobs:
   mock:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 180 # 94 practice flows take about 2 hours (they were all cut off at 15 minutes since early December)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
