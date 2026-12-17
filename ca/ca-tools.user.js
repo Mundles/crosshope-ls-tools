@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.9.0
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. Built from ls-forms.user.js by tools/build-ca.py.
+// @version      2.9.1
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -464,17 +464,46 @@ var CA = (function () {
   function absMark(d) { var m = strip(d).match(ABS_RE); return m ? (/^un/i.test(m[1]) ? 3 : 2) : 0; }
   function absReason(d) { var m = strip(d).match(ABS_RE); return m && m[2] ? m[2].trim() : ''; }
   function cleanReason(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim().slice(0, 100); }
-  // The reason for someone not there: what was picked in this panel for the day (blank = picked "Not known yet"), else
-  // what their note already says for the same mark (so a reason Tamara added is never wiped).
+  // The reason for someone not there: a pick in this panel that hasn't reached the note yet (blank = picked "Not known
+  // yet"), else what their note says for the same mark (so a reason Tamara added is never wiped).
+  // 2.9.1 (live test 17 Dec 2026): a pick waits only until it is on the note. Then the note is what counts, so a reason
+  // someone changes later (Tamara's Morning check) is shown, and an old pick kept in this tab never writes over it.
+  //   reasons[cid]  the pick waiting to go on the note
+  //   rwas[cid]     the reason the note had when she first picked (a different reason put on after that wins)
+  //   rmark[cid]    the mark she picked it for (a mark changed somewhere else drops the pick)
+  var own = function (o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); };
+  // What the note says: read in step 2 (info), or looked at in step 1 (peek). null = not read.
+  function noteData(cid) { var n = st.notes[cid]; return n && n.info ? n.info.data : n && typeof n.peek === 'string' ? n.peek : null; }
   function reasonOf(cid, mark, dr) {
     var R = (dr || draft()).reasons || {};
-    if (Object.prototype.hasOwnProperty.call(R, cid)) return cleanReason(R[cid]);
-    var n = st.notes[cid]; return n && n.info && absMark(n.info.data) === mark ? absReason(n.info.data) : '';
+    if (own(R, cid)) return cleanReason(R[cid]);
+    var t = noteData(cid); return t !== null && absMark(t) === mark ? absReason(t) : '';
   }
+  function markOf(cid) { if (st.want[cid]) return st.want[cid]; var r = people().filter(function (x) { return x.clientId === cid; })[0]; return r ? r.mark || 0 : 0; }
+  function dropPick(d, cid) { if (d.reasons) delete d.reasons[cid]; if (d.rwas) delete d.rwas[cid]; if (d.rmark) delete d.rmark[cid]; }
   // A preset reason of the other kind (an excused reason on someone now unexcused) is dropped when the mark changes.
   function fitReason(cid, t) {
-    var d = draft(); if (!d.reasons || !Object.prototype.hasOwnProperty.call(d.reasons, cid)) return;
-    var v = d.reasons[cid]; if (t === 1 || (REASONS[t === 2 ? 3 : 2] || []).indexOf(v) >= 0) { delete d.reasons[cid]; saveDraft(d); }
+    var d = draft(); if (!own(d.reasons, cid)) return;
+    var v = d.reasons[cid];
+    if (t === 1 || (REASONS[t === 2 ? 3 : 2] || []).indexOf(v) >= 0) dropPick(d, cid); else { d.rmark = d.rmark || {}; d.rmark[cid] = t; }
+    saveDraft(d);
+  }
+  // 2.9.1: the note now says what she picked: the pick is done.
+  function donePick(cid, data, mark) {
+    var d = draft(); if (!own(d.reasons, cid)) return;
+    if (absMark(data) === mark && absReason(data) === cleanReason(d.reasons[cid])) { dropPick(d, cid); saveDraft(d); }
+  }
+  // 2.9.1: before a pick goes on the note: if someone else changed the mark or put a different reason on the note after
+  // she picked, theirs wins and her pick is dropped (she sees theirs in the box, and a line says so).
+  function stalePick(r, info, dr) {
+    var d = draft(), cid = r.clientId; if (!own(d.reasons, cid)) return '';
+    var pick = cleanReason(d.reasons[cid]), was = own(d.rwas, cid) && d.rwas[cid] !== null ? cleanReason(d.rwas[cid]) : '';
+    var cur = isAbs(info.data) ? cleanReason(absReason(info.data)) : '';
+    var why = own(d.rmark, cid) && d.rmark[cid] && d.rmark[cid] !== r.mark ? 'was changed to ' + LBL[r.mark] + ' by someone else' :
+      cur && cur !== pick && cur !== was ? 'got the reason "' + cur + '" from someone else' : '';
+    if (!why) return '';
+    dropPick(d, cid); saveDraft(d); if (dr) dropPick(dr, cid);
+    return r.short + ' ' + why + ' after you picked "' + (pick || 'Not known yet') + '". Theirs is kept. Pick again if yours is right.';
   }
   function reasonPick(cid, t) {
     var cur = reasonOf(cid, t), list = REASONS[t] || [], other = !!cur && list.indexOf(cur) < 0, typing = other || !!st.otherOpen[cid];
@@ -484,7 +513,22 @@ var CA = (function () {
       (typing ? ' <input data-reason-other="' + cid + '" maxlength="100" value="' + esc(other ? cur : '') + '" placeholder="Type the reason" style="font-size:14px;padding:3px 6px;border:1px solid #bbb;border-radius:6px;min-width:220px">' : '') + '</span>';
   }
   // Step 1 keeps the pick for the day (it goes on the note in step 2); step 2 saves it to the note at once.
-  function setReason(cid, v, saveNow) { var d = draft(); d.reasons = d.reasons || {}; d.reasons[cid] = cleanReason(v); saveDraft(d); if (saveNow) queueSave(cid, 300); else draw(); }
+  function setReason(cid, v, saveNow) {
+    var d = draft(); d.reasons = d.reasons || {}; d.rwas = d.rwas || {}; d.rmark = d.rmark || {};
+    if (!own(d.rwas, cid)) { var t = noteData(cid); d.rwas[cid] = t === null ? null : absReason(t); } // 2.9.1
+    d.reasons[cid] = cleanReason(v); d.rmark[cid] = markOf(cid);
+    saveDraft(d); if (saveNow) queueSave(cid, 300); else draw();
+  }
+  // 2.9.1: step 1 shows the reason already on each saved absence's note (Tamara's, or one picked earlier). A light read:
+  // only the text, kept apart from step 2's own reads.
+  async function peekAbsent() {
+    var gen = st.gen, list = absent().filter(function (r) { var n = st.notes[r.clientId]; return r.noteId && !(n && (n.info || typeof n.peek === 'string')); });
+    if (!list.length) return;
+    for (var i = 0; i < list.length; i++) {
+      try { var info = await readNote(list[i].noteId); if (gen !== st.gen) return; var n = st.notes[list[i].clientId] = st.notes[list[i].clientId] || {}; n.peek = info.data; } catch (e) {}
+    }
+    if (gen === st.gen && st.step === 1) draw();
+  }
   function wireReasons(saveNow) {
     [].forEach.call(document.querySelectorAll('#lsca [data-reason]'), function (sel) { sel.onchange = function () {
       var cid = Number(sel.getAttribute('data-reason'));
@@ -631,7 +675,7 @@ var CA = (function () {
       if (AS.err || draft().dirty) return confirm('Some writing for this day isn\'t saved yet' + (AS.err ? ':\n' + AS.err : '.') + '\nIt stays in this tab for this day.\n\nSwitch anyway?');
       return true;
     };
-    var freshStatus = function () { AS.conf = {}; AS.err = ''; AS.lastOk = 0; st.shown = null; };
+    var freshStatus = function () { AS.conf = {}; AS.err = ''; AS.lastOk = 0; AS.kept = []; AS.keptMsg = ''; st.shown = null; };
     $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); if (!leaveOk()) { el.value = st.date; return; } freshStatus(); st.date = v; st.chosenOn = A.todayCT(); st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
     [].forEach.call(b.querySelectorAll('[data-prog]'), function (x) { x.onclick = async function () { if (st.busy) return; await flush(); if (!leaveOk()) return; freshStatus(); st.program = x.getAttribute('data-prog'); try { localStorage.setItem('lsca-program', st.program); } catch (e) {} st.want = {}; st.notes = {}; st.step = 1; refresh(''); }; });
   }
@@ -646,19 +690,19 @@ var CA = (function () {
     if (st.step === 2 && n !== 2) { collect(); flush(); } // 2.5.7: leaving step 2 saves what's waiting
     if (n > 1 && session() && !present().length && !absent().length) { st.msg = '<span style="color:#b91c1c">Save attendance first (step 1).</span>'; n = 1; }
     st.step = n; st.msg = st.msg || ''; draw();
-    if (n === 2) loadNotes();
+    if (n === 2) loadNotes(); else if (n === 1) peekAbsent(); // 2.9.1
   }
   async function refresh(msg) {
     if (msg !== undefined) st.msg = msg;
     var body = $id('lsca-body'); if (!body) return;
     body.innerHTML = '<div style="color:#555;margin-top:10px">Reading LightningStep...</div>';
     // Check again reads every note fresh (choices like participation and objectives are kept).
-    Object.keys(st.notes).forEach(function (k) { delete st.notes[k].info; }); st.sess = null; st.shown = null; AS.err = ''; // 2.5.10
+    Object.keys(st.notes).forEach(function (k) { delete st.notes[k].info; delete st.notes[k].peek; }); st.sess = null; st.shown = null; AS.err = ''; // 2.5.10 (2.9.1: and step 1's peeks)
     adoptRescue(); // 2.6.1 review 2: another tab's unsaved writing for this day, if that tab has gone quiet
     try {
       if (await reload()) {
         if (st.resumeStep) { var rs = st.resumeStep; st.resumeStep = 0; if ((st.sessions[st.program] || []).length === 1) { go(rs); return; } } // 2.5.12
-        draw(); if (st.step === 2) loadNotes();
+        draw(); if (st.step === 2) loadNotes(); else if (st.step === 1) peekAbsent(); // 2.9.1
       }
     } catch (e) { body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message) + ' Make sure you are signed in, then click Check again.</div>'; }
   }
@@ -771,7 +815,7 @@ var CA = (function () {
       var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== st.want[r.clientId]; });
       st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">' + (missed.length ? 'Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' : (list.length ? 'Saved for ' + list.length + '. ' : '')) + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
       if (!missed.length && !bad.length) st.step = 2;
-      draw(); if (st.step === 2) { toTop(); loadNotes(); } else showNear();
+      draw(); if (st.step === 2) { toTop(); loadNotes(); } else { showNear(); peekAbsent(); } // 2.9.1
     } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); showNear(); }
     finally { st.busy = false; }
   }
@@ -836,7 +880,7 @@ var CA = (function () {
         }
       } catch (e) {}
     }
-    if (!need.length) { draw(); if (dirty && st.step === 2) resumeSaves(); return; }
+    if (!need.length) { draw(); if (dirty && st.step === 2) resumeSaves(); absentLines(); return; } // 2.9.1: a reason picked in step 1 for a note already read
     st.msg = 'Reading ' + need.length + ' notes...'; draw();
     for (var i = 0; i < need.length; i++) {
       var cid = need[i].clientId, n = st.notes[cid] = st.notes[cid] || {};
@@ -863,12 +907,18 @@ var CA = (function () {
     setBase(nb);
     prefill(!draft().dirty && !pending()); // 2.5.10: decided now, after the read (she may have typed meanwhile)
     st.msg = adopted ? '<span style="color:#b45309">Someone changed some of these notes since this panel last saved them. The boxes now show what the notes say.</span>' : ''; draw();
-    // 2.5.7: someone marked absent gets the absence line without a click.
-    var ac = {}; absent().forEach(function (r) { ac[r.clientId] = true; });
-    if (st.step === 2 && plan(draft(), ac).length) absent().forEach(function (r) { queueSave(r.clientId, 800); });
+    absentLines();
     if (dirty && st.step === 2) resumeSaves();
   }
   // 2.5.10: what each note (and the group's topic and summary) said when this panel last read or saved it.
+  // 2.5.7: someone marked absent gets the absence line without a click (2.9.1: and a reason picked in step 1).
+  function absentLines() {
+    if (st.step !== 2) return;
+    var ac = {}; absent().forEach(function (r) { ac[r.clientId] = true; });
+    var p = plan(draft(), ac);
+    if (AS.kept.length) { st.msg = '<span style="color:#1d4ed8">' + esc(AS.kept.join(' ')) + '</span>'; AS.kept = []; draw(); } // 2.9.1
+    if (p.length) absent().forEach(function (r) { queueSave(r.clientId, 800); });
+  }
   function setBase(map) { var ks = Object.keys(map || {}); if (!ks.length) return; var d = draft(); d.base = d.base || {}; ks.forEach(function (k) { d.base[k] = map[k]; }); saveDraft(d); }
   // 2.5.10: notes that couldn't be read (or read back after a save) are read again before the next save.
   async function refill() {
@@ -983,7 +1033,7 @@ var CA = (function () {
   // a picked participation or objective saves at once, and typing that stops for 20 seconds saves too. Closing the panel
   // saves first, and leaving the page while something is waiting asks first. Saved, never signed. Added 9 Dec 2026 after
   // the first real run: 30 notes stayed blank because nothing reached LightningStep until "Save all notes" was clicked.
-  var AS = { all: false, cids: {}, timer: null, running: null, again: false, lastOk: 0, err: '', wrote: {}, added: {}, done: 0, total: 0, conf: {} };
+  var AS = { all: false, cids: {}, timer: null, running: null, again: false, lastOk: 0, err: '', wrote: {}, added: {}, done: 0, total: 0, conf: {}, kept: [], keptMsg: '' }; // 2.9.1: kept, keptMsg
   // 2.5.9 overwrite guard: each save first re-reads the note (and the group's topic and summary) and compares it with the
   // copy this panel last loaded or saved. If someone else changed it meanwhile (another C.A. panel, Connie's own panel,
   // or LightningStep's note screen), nothing is written for that note: a yellow box says who and when, with
@@ -1051,6 +1101,7 @@ var CA = (function () {
       var n = st.notes[key]; if (n) { n.info = c.now; n.seen = null; n.replace = false; n.part = c.now.part || n.part; } // 2.5.10: Load theirs also un-ticks Replace
       dr.base = dr.base || {}; dr.base[key] = { d: c.now.data, p: c.now.part, id: c.now.id };
       var sp = splitOurs(c.now.data); dr.lines = dr.lines || {}; dr.lines[key] = sp ? sp.line : ''; if (dr.parts) delete dr.parts[key];
+      dropPick(dr, key); // 2.9.1: their reason too (a pick waiting in this tab is dropped)
       // 2.5.10: their group paragraph counts as the panel's own only if it is the group text she has or the notes share.
       if (sp && sp.group && (strip(sp.group) === strip(dr.group) || strip(sp.group) === st.baseGroup)) { AS.wrote[strip(sp.group)] = true; dr.wrote = dr.wrote || {}; dr.wrote[strip(sp.group)] = true; }
     }
@@ -1088,8 +1139,8 @@ var CA = (function () {
     else if (AS.running) { t = 'Saving to LightningStep' + (AS.total > 1 ? ' (' + AS.done + ' of ' + AS.total + ')' : '') + '... You can keep writing.'; bg = '#f1f5f9'; col = '#334155'; }
     else if (AS.err) { t = '⚠ Not saved: ' + AS.err + ' Click Save now to try again.'; bg = '#fef2f2'; col = '#b91c1c'; }
     else if (pending()) { t = 'Saving in a moment...'; bg = '#fffbeb'; col = '#92400e'; }
-    else if (AS.lastOk) { t = '✓ Saved to LightningStep at ' + clock(AS.lastOk) + '. Not signed: the clinician signs.'; bg = '#f0fdf4'; col = '#15803d'; }
-    else { t = 'Each box saves to LightningStep as soon as you click out of it. Not signed.'; bg = '#faf5ff'; col = '#6b21a8'; }
+    else if (AS.lastOk) { t = '✓ Saved to LightningStep at ' + clock(AS.lastOk) + '. Not signed: the clinician signs.' + (AS.keptMsg ? ' ' + AS.keptMsg : ''); bg = '#f0fdf4'; col = '#15803d'; }
+    else { t = 'Each box saves to LightningStep as soon as you click out of it. Not signed.' + (AS.keptMsg ? ' ' + AS.keptMsg : ''); bg = '#faf5ff'; col = '#6b21a8'; }
     var waitingDraft = st.step !== 2 && !nc && !AS.running && !AS.err && !pending() && !!draft().dirty;
     if (waitingDraft) { t = '⚠ Some writing isn\'t saved yet. Open step 2 (Group note): it saves by itself there.'; bg = '#fffbeb'; col = '#92400e'; }
     var quiet = st.step !== 2 && !nc && !AS.running && !AS.err && !pending() && !waitingDraft; // 2.5.10: shown on every step when it matters
@@ -1174,7 +1225,7 @@ var CA = (function () {
     // 2.5.10: the note already says what she wants: nothing is written (no false alarm, no needless save).
     var same = norm(want) === norm(info.data) && x.part === info.part && !newObjs.length && !(dropObjs && info.addressed) &&
       (keepTopic || ((!topic || norm(topic) === norm(info.topic)) && norm(summary) === norm(info.og)));
-    if (same) { if (n) { n.info = info; n.seen = null; } var nb0 = {}; nb0[cid] = { d: info.data, p: info.part, id: x.r.noteId }; setBase(nb0); return []; }
+    if (same) { if (n) { n.info = info; n.seen = null; } var nb0 = {}; nb0[cid] = { d: info.data, p: info.part, id: x.r.noteId }; setBase(nb0); if (x.r.mark !== 1) donePick(cid, info.data, x.r.mark); return []; }
     var seen = x.seen || x.info, kbs = (draft().base || {})[cid];
     if (kbs && kbs.id === x.r.noteId && kbs.sd !== undefined && norm(kbs.sd) === norm(info.data) && String(kbs.sp || '') === String(info.part || '')) seen = info; // her own unconfirmed save
     // (A note's topic is LightningStep's copy of the group's topic, so it isn't compared: the group's own topic is.)
@@ -1217,6 +1268,7 @@ var CA = (function () {
     if (!n) n = st.notes[x.r.clientId];
     if (n) { n.info = back; n.seen = null; addedNow.forEach(function (id) { if (n.objs) delete n.objs[id]; }); }
     var nbk = {}; nbk[x.r.clientId] = { d: back.data, p: back.part, id: x.r.noteId }; setBase(nbk);
+    if (x.r.mark !== 1 && !bad.length) donePick(x.r.clientId, back.data, x.r.mark); // 2.9.1
     var dd = draft(); if (dd.objs && dd.objs[x.r.clientId]) { addedNow.forEach(function (id) { delete dd.objs[x.r.clientId][id]; }); saveDraft(dd); }
     // Objectives now on the note can't be picked twice.
     addedNow.forEach(function (id) { var c = document.querySelector('#lsca [data-obj="' + x.r.clientId + ':' + id + '"]'); if (c) { c.checked = true; c.disabled = true; if (c.parentNode) c.parentNode.appendChild(document.createTextNode(' (saved on the note)')); } });
@@ -1233,12 +1285,13 @@ var CA = (function () {
       if (!r.noteId || !info || info.signed || info.eie || wrongGroup(info, session())) return;
       var has = strip(info.data).length > 0, abs = isAbs(info.data), ours = OURS.test(info.data);
       if (r.mark === 1 && !group && !touched(r.clientId, dr)) return;
+      if (r.mark !== 1 && (isAbs(info.data) || !strip(info.data))) { var kept = stalePick(r, info, dr); if (kept) AS.kept.push(kept); } // 2.9.1
       // Text this panel wrote for the other mark (absent line on someone here, group note on someone absent) is
       // always replaced. Other text already there is kept unless the C.A. ticks Replace (only for someone here).
       var replace = !has || abs || (r.mark === 1 ? (!!n.replace || ownShape(info)) : ours);
       if (r.mark === 1 && !group && !ownShape(info)) replace = replace && false; // no group text yet: only participation and objectives
       var data = replace ? noteText(r, dr) : null;
-      if (r.mark !== 1 && data !== null && strip(info.data) === strip(data) && info.part === 'N/A' && !info.addressed) return; // absence note already right
+      if (r.mark !== 1 && data !== null && strip(info.data) === strip(data) && info.part === 'N/A' && !info.addressed) { donePick(r.clientId, info.data, r.mark); return; } // absence note already right (2.9.1: the pick is done)
       out.push({ r: r, info: info, seen: n.seen || null, data: data, part: r.mark === 1 ? n.part : 'N/A', objs: r.mark === 1 ? Object.keys(n.objs || {}).filter(function (k) { return n.objs[k]; }).map(Number) : [] });
     });
     return out;
@@ -1256,6 +1309,7 @@ var CA = (function () {
         var group = String(dr.group || '').trim(); if (group) markWrote(group);
         var p = plan(dr, only), bad = [];
         AS.err = ''; AS.done = 0; AS.total = p.length; asStatus();
+        if (AS.kept.length) { AS.keptMsg = AS.kept.join(' '); AS.kept = []; var fe = document.activeElement; if (st.step === 2 && !(fe && fe.closest && fe.closest('#lsca textarea, #lsca input'))) draw(); } // 2.9.1
         if (allRun || !only || p.length) bad = bad.concat(await saveSession(dr, s)); // 2.5.10: every run that writes notes
         for (var i = 0; i < p.length; i++) {
           try { bad = bad.concat(await saveOne(p[i], dr, s)); } catch (e) { bad.push(p[i].r.short + ': ' + (e.message || e)); }

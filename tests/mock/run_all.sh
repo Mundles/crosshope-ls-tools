@@ -6,6 +6,8 @@ run() { echo "=== $*"; env "$@" > /tmp/lsmock.out 2>&1; local rc=$?; grep -E "VE
 run python3 run_mock.py flow_switch
 run python3 run_mock.py flow_reason
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_reason
+run python3 run_mock.py flow_reason_kept
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_reason_kept
 run PROG=PHP python3 run_mock.py flow_php
 run python3 run_mock.py flow_existing
 run python3 run_mock.py flow_ind
