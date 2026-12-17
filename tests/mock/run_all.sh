@@ -4,6 +4,8 @@
 cd "$(dirname "$0")"; FAILED=""
 run() { echo "=== $*"; env "$@" > /tmp/lsmock.out 2>&1; local rc=$?; grep -E "VERIFY|page errors|Traceback|Error" /tmp/lsmock.out | head -5; [ $rc -eq 0 ] || FAILED="$FAILED [$*]"; }
 run python3 run_mock.py flow_switch
+run python3 run_mock.py flow_reason
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_reason
 run PROG=PHP python3 run_mock.py flow_php
 run python3 run_mock.py flow_existing
 run python3 run_mock.py flow_ind

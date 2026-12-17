@@ -7,6 +7,7 @@ people (19 with `MANY=1`, a full PHP day), so the C.A. panel and Review & sign c
 | Flow | What it proves |
 |---|---|
 | `flow_switch` | Absent → Here and Here → Absent after notes were written; the absent note gets the absence line, N/A and no objectives (2.5.1) |
+| `flow_reason` | Why someone wasn't there (2.9.0): a reason picked in step 1 goes on the absence note ("Client was absent from group today (excused). Reason: Hospital."); an excused reason is dropped when the mark becomes unexcused; Other takes typed text; a step-2 change saves by itself; Not known yet takes the reason off; a reason already on a note (Tamara's) is kept when this tab has no pick for that person. Run with C.A. Tools too |
 | `flow_php` (`PROG=PHP`) | A PHP day: real PHP notes store service 0 and are not refused (2.5.3), and every note save sends service 0 back unchanged |
 | `flow_existing` | Notes that already have text: own-shape notes rewritten, hand-written kept, a note naming the other program's service refused |
 | `flow_ind` | Start individual note opens the new-note address in a new tab |

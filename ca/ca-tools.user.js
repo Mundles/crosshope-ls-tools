@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.8.1
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. Built from ls-forms.user.js by tools/build-ca.py.
+// @version      2.9.0
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -454,8 +454,45 @@ var CA = (function () {
   var PARTS = ['Active/Engaged', 'Passive', 'Inattentive', 'Inactive/Disengaged', 'N/A'];
   var ABS_TEXT = { 2: 'Client was absent from group today (excused).', 3: 'Client was absent from group today (unexcused).' };
   var LINE = 'Individual participation and response: ';
-  // Text this panel wrote: the absence line, or a group note with the individual line in it.
-  function isAbs(d) { var t = strip(d); return t === ABS_TEXT[2] || t === ABS_TEXT[3]; }
+  // 2.9.0 (Abigail, through Mendy, 17 Dec 2026): why someone wasn't there. The C.A. picks it when she marks them absent,
+  // and it goes on the absence note before the provider signs: "Client was absent from group today (excused). Reason:
+  // Hospital." Tamara's morning check (Office Tools) reads it back and fills the gaps.
+  var REASONS = { 2: ['Sick or medical', 'Hospital', 'Court or legal', 'Family emergency', 'Transportation', 'Work'], 3: ['No call, no show', 'Left early', 'Refused group'] };
+  var ABS_RE = /^Client was absent from group today \((excused|unexcused)\)\.(?:\s*Reason:\s*(.{1,120}?)\.?)?$/i;
+  // Text this panel wrote: the absence line (with or without a reason), or a group note with the individual line in it.
+  function isAbs(d) { return ABS_RE.test(strip(d)); }
+  function absMark(d) { var m = strip(d).match(ABS_RE); return m ? (/^un/i.test(m[1]) ? 3 : 2) : 0; }
+  function absReason(d) { var m = strip(d).match(ABS_RE); return m && m[2] ? m[2].trim() : ''; }
+  function cleanReason(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim().slice(0, 100); }
+  // The reason for someone not there: what was picked in this panel for the day (blank = picked "Not known yet"), else
+  // what their note already says for the same mark (so a reason Tamara added is never wiped).
+  function reasonOf(cid, mark, dr) {
+    var R = (dr || draft()).reasons || {};
+    if (Object.prototype.hasOwnProperty.call(R, cid)) return cleanReason(R[cid]);
+    var n = st.notes[cid]; return n && n.info && absMark(n.info.data) === mark ? absReason(n.info.data) : '';
+  }
+  // A preset reason of the other kind (an excused reason on someone now unexcused) is dropped when the mark changes.
+  function fitReason(cid, t) {
+    var d = draft(); if (!d.reasons || !Object.prototype.hasOwnProperty.call(d.reasons, cid)) return;
+    var v = d.reasons[cid]; if (t === 1 || (REASONS[t === 2 ? 3 : 2] || []).indexOf(v) >= 0) { delete d.reasons[cid]; saveDraft(d); }
+  }
+  function reasonPick(cid, t) {
+    var cur = reasonOf(cid, t), list = REASONS[t] || [], other = !!cur && list.indexOf(cur) < 0, typing = other || !!st.otherOpen[cid];
+    return '<span style="font-size:14px;color:#374151">Reason <select data-reason="' + cid + '" style="font-size:14px">' +
+      '<option value="">Not known yet</option>' + list.map(function (o) { return '<option' + (o === cur ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') +
+      '<option value="*"' + (typing ? ' selected' : '') + '>Other (type it)</option></select>' +
+      (typing ? ' <input data-reason-other="' + cid + '" maxlength="100" value="' + esc(other ? cur : '') + '" placeholder="Type the reason" style="font-size:14px;padding:3px 6px;border:1px solid #bbb;border-radius:6px;min-width:220px">' : '') + '</span>';
+  }
+  // Step 1 keeps the pick for the day (it goes on the note in step 2); step 2 saves it to the note at once.
+  function setReason(cid, v, saveNow) { var d = draft(); d.reasons = d.reasons || {}; d.reasons[cid] = cleanReason(v); saveDraft(d); if (saveNow) queueSave(cid, 300); else draw(); }
+  function wireReasons(saveNow) {
+    [].forEach.call(document.querySelectorAll('#lsca [data-reason]'), function (sel) { sel.onchange = function () {
+      var cid = Number(sel.getAttribute('data-reason'));
+      if (sel.value === '*') { st.otherOpen[cid] = true; draw(); var i = document.querySelector('#lsca [data-reason-other="' + cid + '"]'); if (i) i.focus(); return; }
+      st.otherOpen[cid] = false; setReason(cid, sel.value, saveNow); if (saveNow) draw();
+    }; });
+    [].forEach.call(document.querySelectorAll('#lsca [data-reason-other]'), function (i) { i.onchange = function () { setReason(Number(i.getAttribute('data-reason-other')), i.value, saveNow); }; });
+  }
   var OURS = /Individual participation and response\s*:/i;
   // A note in this panel's shape: the group part, then "Individual participation and response:" and the patient's line.
   function splitOurs(d) { var t = String(d || ''), i = t.search(OURS); if (i < 0) return null; return { group: t.slice(0, i).trim(), line: t.slice(i).replace(OURS, '').trim() }; }
@@ -470,7 +507,7 @@ var CA = (function () {
     if (svc > 0 && svc !== Number(want)) return 'is set up as ' + (svc === A.ATT_PROGRAMS.PHP.service ? 'PHP' : svc === A.ATT_PROGRAMS.IOP.service ? 'IOP' : 'service ' + svc) + ', but this is the ' + st.program + ' group';
     return '';
   }
-  var st = { date: '', program: 'PHP', step: 1, busy: false, gen: 0, rows: [], sessions: { PHP: [], IOP: [] }, want: {}, notes: {}, sess: null, msg: '', who: false, absType: 2 };
+  var st = { date: '', program: 'PHP', step: 1, busy: false, gen: 0, rows: [], sessions: { PHP: [], IOP: [] }, want: {}, notes: {}, sess: null, msg: '', who: false, absType: 2, otherOpen: {} };
   try { var sp = localStorage.getItem('lsca-program'); if (sp === 'PHP' || sp === 'IOP') st.program = sp; } catch (e) {}
 
   // 2.5.11: the box remembers, for this tab, that it's open and where she is (day, group, step). If the page changes
@@ -669,24 +706,27 @@ var CA = (function () {
       return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + (!r.enrolled ? ' <span style="font-size:12px;color:#0369a1">(gets added to the group)</span>' : '') + '</td>' + [1, 2, 3].map(function (t) {
         var on = st.want[r.clientId] === t, col = t === 1 ? '#15803d' : t === 2 ? '#b45309' : '#b91c1c';
         return '<td style="padding:4px"><button type="button" data-cid="' + r.clientId + '" data-t="' + t + '" style="padding:5px 10px;border-radius:6px;cursor:pointer;font-weight:600;border:2px solid ' + col + ';' + (on ? 'background:' + col + ';color:#fff' : 'background:#fff;color:' + col) + '">' + LBL[t] + '</button></td>';
-      }).join('') + '</tr>';
+      }).join('') + '</tr>' + reasonRow(r);
     }).join('') + '</table>';
     var ch = changes();
     var notPicked = people().filter(function (r) { return !r.mark && !st.want[r.clientId]; }).length;
     h += msgNear();
     h += '<div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="color:#555">' + ch.length + ' to save' + (notPicked ? ' <b style="color:#b45309">(' + notPicked + ' not picked yet)</b>' : '') + '</span><span>' +
       (ch.length ? '<button type="button" id="lsca-saveatt" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save attendance</button>' : '<button type="button" id="lsca-next1" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Next: group note →</button>') + '</span></div>' +
-      '<div style="margin-top:8px;font-size:13px;color:#555">Only patients on the ' + st.program + ' census that day are listed. Here makes the patient\'s ' + st.program + ' group note and counts the day for billing. Absent takes the day off the census and out of billing.</div>';
+      '<div style="margin-top:8px;font-size:13px;color:#555">Only patients on the ' + st.program + ' census that day are listed. Here makes the patient\'s ' + st.program + ' group note and counts the day for billing. Absent takes the day off the census and out of billing. Pick a reason for anyone not there: it goes on their note in step 2, before the provider signs.</div>';
     return h;
   }
+  // 2.9.0: someone picked (or saved) as absent gets a reason line under their row.
+  function reasonRow(r) { var t = st.want[r.clientId] || r.mark; return t === 2 || t === 3 ? '<tr><td colspan="4" style="padding:0 4px 8px 18px">' + reasonPick(r.clientId, t) + '</td></tr>' : ''; }
   function changes() { return people().filter(function (r) { var w = st.want[r.clientId]; return w && w !== r.mark; }); }
   function wireAtt() {
     $id('lsca-all').onclick = function () { people().forEach(function (r) { if (!r.mark) st.want[r.clientId] = 1; }); st.who = false; draw(); };
     // Who wasn't there? starts from everyone here, then each tap marks one person absent.
     $id('lsca-who').onclick = function () { if (!st.who) people().forEach(function (r) { if (!r.mark && !st.want[r.clientId]) st.want[r.clientId] = 1; }); st.who = !st.who; draw(); };
-    var at = $id('lsca-abstype'); if (at) at.onchange = function () { st.absType = Number(at.value); people().forEach(function (r) { if (st.want[r.clientId] === 2 || st.want[r.clientId] === 3) if (!r.mark) st.want[r.clientId] = st.absType; }); draw(); };
-    [].forEach.call(document.querySelectorAll('#lsca [data-chip]'), function (b) { b.onclick = function () { var c = Number(b.getAttribute('data-chip')); st.want[c] = st.want[c] === 1 ? st.absType : 1; draw(); }; });
-    [].forEach.call(document.querySelectorAll('#lsca button[data-t]'), function (b) { b.onclick = function () { st.want[Number(b.getAttribute('data-cid'))] = Number(b.getAttribute('data-t')); draw(); }; });
+    var at = $id('lsca-abstype'); if (at) at.onchange = function () { st.absType = Number(at.value); people().forEach(function (r) { if (st.want[r.clientId] === 2 || st.want[r.clientId] === 3) if (!r.mark) { st.want[r.clientId] = st.absType; fitReason(r.clientId, st.absType); } }); draw(); };
+    [].forEach.call(document.querySelectorAll('#lsca [data-chip]'), function (b) { b.onclick = function () { var c = Number(b.getAttribute('data-chip')); st.want[c] = st.want[c] === 1 ? st.absType : 1; fitReason(c, st.want[c]); draw(); }; });
+    [].forEach.call(document.querySelectorAll('#lsca button[data-t]'), function (b) { b.onclick = function () { var c = Number(b.getAttribute('data-cid')), t = Number(b.getAttribute('data-t')); st.want[c] = t; fitReason(c, t); draw(); }; });
+    wireReasons(false);
     var sv = $id('lsca-saveatt'); if (sv) sv.onclick = saveAtt;
     var nx = $id('lsca-next1'); if (nx) nx.onclick = function () { go(2); };
   }
@@ -727,7 +767,7 @@ var CA = (function () {
       await sleep(800); await reload();
       // A changed mark changes what the note must say, so its note choices start over.
       list.forEach(function (r) { delete st.notes[r.clientId]; });
-      var dk = draft(); list.forEach(function (r) { if (dk.parts) delete dk.parts[r.clientId]; if (dk.objs) delete dk.objs[r.clientId]; }); saveDraft(dk);
+      var dk = draft(); list.forEach(function (r) { if (dk.parts) delete dk.parts[r.clientId]; if (dk.objs) delete dk.objs[r.clientId]; }); saveDraft(dk); list.forEach(function (r) { fitReason(r.clientId, st.want[r.clientId]); });
       var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== st.want[r.clientId]; });
       st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">' + (missed.length ? 'Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' : (list.length ? 'Saved for ' + list.length + '. ' : '')) + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
       if (!missed.length && !bad.length) st.step = 2;
@@ -915,7 +955,13 @@ var CA = (function () {
         '</div>';
     }).join('');
     var ab = absent();
-    if (ab.length) h += '<div style="margin-top:12px"><b>Not there</b> <span style="color:#555;font-size:13px">(their notes get the absence line and Participation N/A)</span><br>' + ab.map(function (r) { var info = (st.notes[r.clientId] || {}).info; return esc(r.short) + ' (' + esc(LBL[r.mark]) + (info && info.signed ? ', already signed' : info && wrongGroup(info, session()) ? ', its note ' + esc(wrongGroup(info, session())) + '. Not changed. Tell Mendy' : info && OURS.test(info.data) ? ', its group note becomes the absence line and its objectives come off' : info && strip(info.data) && !isAbs(info.data) ? ', has other text, not changed. Open it and check it' : '') + ')'; }).join(', ') + ab.map(function (r) { return '<div data-absent="' + r.clientId + '"></div>' + confBox(String(r.clientId)); }).join('') + '</div>';
+    if (ab.length) h += '<div style="margin-top:12px"><b>Not there</b> <span style="color:#555;font-size:13px">(their notes get the absence line, the reason picked here and Participation N/A)</span>' + ab.map(function (r) {
+      var info = (st.notes[r.clientId] || {}).info, why = info ? absReason(info.data) : '';
+      var note = info && info.signed ? ', already signed' + (why ? '. Reason on it: ' + esc(why) : '. No reason on it') : info && wrongGroup(info, session()) ? ', its note ' + esc(wrongGroup(info, session())) + '. Not changed. Tell Mendy' : info && OURS.test(info.data) ? ', its group note becomes the absence line and its objectives come off' : info && strip(info.data) && !isAbs(info.data) ? ', has other text, not changed. Open it and check it' : '';
+      // 2.9.0: a reason can be picked for any note this panel writes (not signed, right group, blank or in its own shape).
+      var editable = !info || (!info.signed && !info.eie && !wrongGroup(info, session()) && (!strip(info.data) || isAbs(info.data) || OURS.test(info.data)));
+      return '<div style="margin-top:6px">' + esc(r.short) + ' (' + esc(LBL[r.mark]) + note + ')' + (editable ? '<div style="margin:3px 0 0 14px">' + reasonPick(r.clientId, r.mark) + '</div>' : '') + '<div data-absent="' + r.clientId + '"></div>' + confBox(String(r.clientId)) + '</div>';
+    }).join('') + '</div>';
     h += msgNear() + '<div id="lsca-status2" style="margin-top:12px;padding:8px 10px;border-radius:8px;font-weight:700"></div>';
     h += '<div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px"><button type="button" id="lsca-savenotes" style="padding:8px 16px;border-radius:8px;border:0;background:' + COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save now and go to step 3</button></div>' +
       '<div style="margin-top:6px;font-size:13px;color:#555">Each box saves to LightningStep as soon as you click out of it. Nothing is signed: the group\'s provider signs and locks the notes later.</div>';
@@ -1239,12 +1285,13 @@ var CA = (function () {
     [].forEach.call(document.querySelectorAll('#lsca [data-part]'), function (s) { s.onchange = function () { var c = Number(s.getAttribute('data-part')); (st.notes[c] || {}).part = s.value; var d = draft(); d.parts = d.parts || {}; d.parts[c] = s.value; saveDraft(d); queueSave(c, 200); }; });
     [].forEach.call(document.querySelectorAll('#lsca [data-replace]'), function (c) { c.onchange = function () { var cid = Number(c.getAttribute('data-replace')); (st.notes[cid] || {}).replace = c.checked; if (c.checked) queueSave(cid, 200); }; });
     [].forEach.call(document.querySelectorAll('#lsca [data-obj]'), function (c) { c.onchange = function () { var p = c.getAttribute('data-obj').split(':'); var n = st.notes[Number(p[0])]; if (n) { n.objs = n.objs || {}; n.objs[p[1]] = c.checked; } var d = draft(); d.objs = d.objs || {}; d.objs[p[0]] = d.objs[p[0]] || {}; d.objs[p[0]][p[1]] = c.checked; saveDraft(d); if (c.checked) queueSave(Number(p[0]), 200); }; });
+    wireReasons(true);
     var sv = $id('lsca-savenotes'); if (sv) sv.onclick = saveNotes;
     wireConf(document.getElementById('lsca'));
     asStatus();
   }
   function noteText(r, dr) {
-    if (r.mark !== 1) return ABS_TEXT[r.mark] || '';
+    if (r.mark !== 1) { var base = ABS_TEXT[r.mark] || '', why = base ? reasonOf(r.clientId, r.mark, dr) : ''; return why ? base + ' Reason: ' + why + '.' : base; }
     var line = String((dr.lines || {})[r.clientId] || '').trim();
     return String(dr.group || '').trim() + '\n\n' + LINE + line;
   }
