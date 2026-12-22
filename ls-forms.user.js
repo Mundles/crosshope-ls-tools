@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope LS Forms
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.9.2
-// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word). 2.6.0: keeps what she types on LightningStep's own note and form pages (saves each box when she pauses, warns before leaving, puts back what didn't save) and shows "Pick up where you left off". 2.7.0: Continued Stay button (opens the Continued Stay Review WebPass form for Jen's Lucet continued stay requests). 2.8.0: Continued Stay asks Mental health (LOCUS) or Substance use (ASAM) and opens the matching form. 2.8.1: a double-click on any of our buttons counts as one click. 2.9.0: for C.A. asks why someone wasn't there (a reason dropdown) and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept; step 1 shows the reason already on each saved absence. 2.9.2: review fixes (an excused reason never lands on an unexcused note, Keep mine keeps her reason, a step-1 pick saves at once).
+// @version      2.9.3
+// @description  CrossHope helpers for LightningStep: Open a form, New patient (Teams VOB + prescreen PDF to an admitted chart), Ready for Assessment, Discharge, Change level of care, Group attendance, Review & sign (the clinician reads and signs open group notes one at a time), for C.A. (a day's group: attendance, one group note to everyone, individual notes), Treatment plans and New letter (CrossHope letterhead in Word). 2.6.0: keeps what she types on LightningStep's own note and form pages (saves each box when she pauses, warns before leaving, puts back what didn't save) and shows "Pick up where you left off". 2.7.0: Continued Stay button (opens the Continued Stay Review WebPass form for Jen's Lucet continued stay requests). 2.8.0: Continued Stay asks Mental health (LOCUS) or Substance use (ASAM) and opens the matching form. 2.8.1: a double-click on any of our buttons counts as one click. 2.9.0: for C.A. asks why someone wasn't there (a reason dropdown) and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept; step 1 shows the reason already on each saved absence. 2.9.2: review fixes (an excused reason never lands on an unexcused note, Keep mine keeps her reason, a step-1 pick saves at once). 2.9.3: three more excused reasons (Psychiatric or detox stay, Jail or lockup, Out of town (family visit)).
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @match        https://restaurabh.sharepoint.com/sites/RestauraBH/*
@@ -2264,7 +2264,9 @@ var CA = (function () {
   // 2.9.0 (Abigail, through Mendy, 17 Dec 2026): why someone wasn't there. The C.A. picks it when she marks them absent,
   // and it goes on the absence note before the provider signs: "Client was absent from group today (excused). Reason:
   // Hospital." Tamara's morning check (Office Tools) reads it back and fills the gaps.
-  var REASONS = { 2: ['Sick or medical', 'Hospital', 'Court or legal', 'Family emergency', 'Transportation', 'Work'], 3: ['No call, no show', 'Left early', 'Refused group'] };
+  // 2.9.3 (Mendy, 22 Dec 2026): three more excused reasons for a stay away the person comes back from. The CEO
+  // dashboard leaves these days out of the attendance rate (away days). Same list and order as its ceo-web/daycheck.js.
+  var REASONS = { 2: ['Sick or medical', 'Hospital', 'Court or legal', 'Family emergency', 'Transportation', 'Work', 'Psychiatric or detox stay', 'Jail or lockup', 'Out of town (family visit)'], 3: ['No call, no show', 'Left early', 'Refused group'] };
   var ABS_RE = /^Client was absent from group today \((excused|unexcused)\)\.(?:\s*Reason:\s*(.{1,120}?)\.?)?$/i;
   // Text this panel wrote: the absence line (with or without a reason), or a group note with the individual line in it.
   function isAbs(d) { return ABS_RE.test(strip(d)); }

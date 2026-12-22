@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.9.2
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. 2.9.2: review fixes. Built from ls-forms.user.js by tools/build-ca.py.
+// @version      2.9.3
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. 2.9.2: review fixes. 2.9.3: three more excused reasons for a stay away (Psychiatric or detox stay, Jail or lockup, Out of town (family visit)). Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -457,7 +457,9 @@ var CA = (function () {
   // 2.9.0 (Abigail, through Mendy, 17 Dec 2026): why someone wasn't there. The C.A. picks it when she marks them absent,
   // and it goes on the absence note before the provider signs: "Client was absent from group today (excused). Reason:
   // Hospital." Tamara's morning check (Office Tools) reads it back and fills the gaps.
-  var REASONS = { 2: ['Sick or medical', 'Hospital', 'Court or legal', 'Family emergency', 'Transportation', 'Work'], 3: ['No call, no show', 'Left early', 'Refused group'] };
+  // 2.9.3 (Mendy, 22 Dec 2026): three more excused reasons for a stay away the person comes back from. The CEO
+  // dashboard leaves these days out of the attendance rate (away days). Same list and order as its ceo-web/daycheck.js.
+  var REASONS = { 2: ['Sick or medical', 'Hospital', 'Court or legal', 'Family emergency', 'Transportation', 'Work', 'Psychiatric or detox stay', 'Jail or lockup', 'Out of town (family visit)'], 3: ['No call, no show', 'Left early', 'Refused group'] };
   var ABS_RE = /^Client was absent from group today \((excused|unexcused)\)\.(?:\s*Reason:\s*(.{1,120}?)\.?)?$/i;
   // Text this panel wrote: the absence line (with or without a reason), or a group note with the individual line in it.
   function isAbs(d) { return ABS_RE.test(strip(d)); }

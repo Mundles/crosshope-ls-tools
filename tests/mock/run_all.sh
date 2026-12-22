@@ -8,6 +8,8 @@ run python3 run_mock.py flow_reason
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_reason
 run python3 run_mock.py flow_reason_kept
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_reason_kept
+run python3 run_mock.py flow_reason_away
+run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_reason_away
 run python3 run_mock.py flow_rv_cross_kind
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rv_cross_kind
 run python3 run_mock.py flow_rv_keepmine_reason
