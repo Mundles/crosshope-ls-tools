@@ -99,4 +99,9 @@ run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rev6_rescue_second
 run python3 run_mock.py flow_rev6_back
 run python3 run_mock.py flow_rev7_back_conflict
 run python3 run_mock.py flow_rev7_scriptfill
+# 2.10.0: safeguards against the wrong day (pinned days: Christmas Eve 2026 and an ordinary Tuesday)
+run TODAY=2026-12-24 PROG=PHP python3 run_mock.py flow_safe_holiday
+run TODAY=2026-12-24 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_safe_holiday
+run TODAY=2026-12-22 PROG=PHP python3 run_mock.py flow_safe_lastday
+run TODAY=2026-12-22 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_safe_lastday
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi

@@ -12,7 +12,33 @@ os.makedirs(OUT, exist_ok=True)
 # The practice day is today in Central time, like the panel's own today (it was a fixed 12/8, which broke on 12/9).
 from datetime import datetime as _dt
 from zoneinfo import ZoneInfo as _Z
+from datetime import date as _date, timedelta as _tdd
+def _holidays(y):  # the clinic's closed days, the same list as the scripts (2.10.0) and Tamara's Morning check
+    def nth(mo, dow, n):
+        if n > 0:
+            f = _date(y, mo, 1); return f + _tdd(days=(dow - f.weekday()) % 7 + 7 * (n - 1))
+        l = (_date(y, mo + 1, 1) if mo < 12 else _date(y + 1, 1, 1)) - _tdd(days=1); return l - _tdd(days=(l.weekday() - dow) % 7)
+    def kept(d): return d - _tdd(days=1) if d.weekday() == 5 else d + _tdd(days=1) if d.weekday() == 6 else d
+    L = {kept(_date(y, 1, 1)), nth(5, 0, -1), kept(_date(y, 7, 4)), nth(9, 0, 1)}
+    tg = nth(11, 3, 4); L |= {tg, tg + _tdd(days=1)}
+    if _date(y, 12, 25).weekday() == 5: L.add(_date(y, 12, 23))
+    elif _date(y, 12, 24).weekday() < 5: L.add(_date(y, 12, 24))
+    L.add(kept(_date(y, 12, 25)))
+    return {d.isoformat() for d in L}
+def _closed(iso):
+    d = _date.fromisoformat(iso); return d.weekday() >= 5 or iso in _holidays(d.year) | _holidays(d.year + 1)
+def _last_open(iso):
+    d = _date.fromisoformat(iso)
+    while True:
+        d -= _tdd(days=1)
+        if not _closed(d.isoformat()): return d.isoformat()
+# 2.10.0: the scripts now refuse Make on a closed day, so a practice run on a weekend or holiday pins the browser's
+# clock to the last open day (TODAY= pins it to any day). The clock runs on from there, timers included.
 TODAY = os.environ.get('TODAY') or _dt.now(_Z('America/Chicago')).strftime('%Y-%m-%d')
+PIN = bool(os.environ.get('TODAY'))
+if not PIN and _closed(TODAY): TODAY = _last_open(TODAY); PIN = True
+PREV = _last_open(TODAY)  # the last open day before the practice day (the scripts' "is the last day finished?" check)
+SID_PREV = 9002
 SID = 9001
 PROG = os.environ.get('PROG', 'IOP')  # real PHP notes store service_id 0 (seen 8 Dec 2026 on 6263, 6267, 6294, 6295)
 PNAME = 'PHP.' if PROG == 'PHP' else 'IOP. 1'
@@ -28,7 +54,10 @@ if os.environ.get('MANY'):  # a full PHP day: 19 made-up people (2.5.7 tests: th
     _FN = ['Abe', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kit', 'Lu', 'Mo', 'Ned', 'Oz']
     P += [{'cid': c, 'inq': 100 + c, 'census': 500 + c, 'name': 'Mockperson, ' + _FN[c - 5]} for c in range(5, 20)]
 S = {'marks': {p['cid']: 0 for p in P}, 'notes': {}, 'next_note': 7001, 'sess': {'topic': 'IOP', 'ognote': ''},
-     'calls': [], 'objs': {}}
+     'calls': [], 'objs': {}, 'sdate': TODAY,
+     # 2.10.0: the last open day. By default it is finished (a group, everyone Here, every note written), so older flows
+     # see no warning. A flow sets prev = {'sess': False} (no group), marks for some people 0, or written False.
+     'prev': {'sess': True, 'marks': None, 'written': True}, 'move_mode': ''}
 OBJ = {1: [(301, 'Client will use two coping skills when the urge to use comes up.'), (302, 'Client will attend one support meeting each week.')],
        2: [(311, 'Client will name three relapse triggers.')], 3: [], 4: [(321, 'Client will practice one grounding skill daily.')]}
 for _p in P: OBJ.setdefault(_p['cid'], [])
@@ -107,7 +136,7 @@ def session_html():
     return ('<html><head><meta name="csrf-token" content="mocktoken"></head><body><form id="groupsession_form">'
             '<input type="hidden" name="groupsession_id" value="%d">'  # as on the live page (seen 9 Dec on 1663)
             '<input name="topic" value="%s"><textarea name="ognote">%s</textarea><input name="datedoc" value="%s"></form>'
-            '<table id="tblenroll">%s</table></body></html>') % (SID, S['sess']['topic'], S['sess']['ognote'], TODAY, rows)
+            '<table id="tblenroll">%s</table></body></html>') % (SID, S['sess']['topic'], S['sess']['ognote'], S['sdate'], rows)
 
 def groupnote_html(nid):
     n = S['notes'][nid]
@@ -127,6 +156,35 @@ def groupnote_html(nid):
             '<textarea name="ognote">%s</textarea><table id="tblobjectives">%s</table>%s<textarea name="data">%s</textarea>%s'
             '<input type="checkbox" id="iseie"></form></body></html>') % (nid, n['cid'], SID, n.get('svc', NOTE_SVC), TODAY, opts, n['topic'], S['sess']['ognote'], objrows, done, n['data'], sign)
 
+def day_marks(day):  # 2.10.0: the census marks for a day
+    if day == S['sdate']: return S['marks']
+    if day == PREV and S['prev'].get('sess'):
+        pm = S['prev'].get('marks'); return {p['cid']: (pm.get(p['cid'], 1) if pm else 1) for p in P}
+    return {p['cid']: 0 for p in P}
+
+def prev_notes():  # note ids of the last open day's group (one per Here person)
+    if not S['prev'].get('sess'): return {}
+    mk = day_marks(PREV); return {7900 + p['cid']: p['cid'] for p in P if mk[p['cid']] == 1}
+
+def prev_session_html():
+    mk = day_marks(PREV); ids = {c: n for n, c in prev_notes().items()}; rows = ''
+    for p in P:
+        nid = ids.get(p['cid'], 0)
+        rows += ('<tr id="mainrow%d"><td><script>var at = "%d"; var cid = "%d";</script>'
+                 '<a href="/client/index/%d?section=notes">%s</a> <span data-client_id="%d" data-inquiry_id="%d"></span>%s</td></tr>') % (
+                 p['cid'], mk[p['cid']], p['cid'], p['cid'], p['name'], p['cid'], p['inq'],
+                 ('<input type="hidden" id="note_id%d" name="note_id" value="%d">' % (p['cid'], nid)) if nid else '')
+    return ('<html><head><meta name="csrf-token" content="mocktoken"></head><body><form id="groupsession_form">'
+            '<input type="hidden" name="groupsession_id" value="%d"><input name="topic" value="IOP"><textarea name="ognote"></textarea>'
+            '<input name="datedoc" value="%s"></form><table id="tblenroll">%s</table></body></html>') % (SID_PREV, PREV, rows)
+
+def prev_note_html(nid):
+    cid = prev_notes()[nid]; data = 'Written for the day.' if S['prev'].get('written', True) else ''
+    return ('<html><head><meta name="csrf-token" content="mocktoken"></head><body><form id="frmgroup" method="post" action="https://chtc.lightningstep.com/groupnote/%d">'
+            '<input type="hidden" name="client_id" value="%d"><input type="hidden" name="groupsession_id" value="%d"><input type="hidden" name="service_id" value="%s">'
+            '<select name="participation"><option selected>Active/Engaged</option></select><input name="topic" value="IOP"><textarea name="ognote"></textarea>'
+            '<table id="tblobjectives"></table><textarea name="data">%s</textarea><input type="checkbox" name="dss" value="1" id="dss"><input type="checkbox" id="iseie"></form></body></html>') % (nid, cid, SID_PREV, NOTE_SVC, data)
+
 def handle(route, req):
     u = urllib.parse.urlparse(req.url); path = u.path
     prm, _ = body_params(req) if req.method == 'POST' else ({}, {})
@@ -143,21 +201,26 @@ def handle(route, req):
                 f, l = _first_last(n['cid'])
                 rows.append({'modelname': 'prognote', 'title': 'Individual Note', 'doc_id': pid, 'agedays': 0, 'datedoc': TODAY[5:7] + '/' + TODAY[8:10] + '/' + TODAY[:4], 'fname': f, 'lname': l})
         return J({'data': rows})
-    if path == '/attendance/enrolleddatatable':
-        return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': PNAME, 'program': "<select><option value='%s' selected>%s</option></select>" % (PSVC, PROG)}
-                           for p in P if S['marks'][p['cid']] != 1]})
-    if path == '/attendance/attendeddatatable':
+    if path in ('/attendance/enrolleddatatable', '/attendance/attendeddatatable'):
+        mk = day_marks(prm.get('datechosen', TODAY))
+        if path == '/attendance/enrolleddatatable':
+            return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': PNAME, 'program': "<select><option value='%s' selected>%s</option></select>" % (PSVC, PROG)}
+                               for p in P if mk[p['cid']] != 1]})
         return J({'data': [{'name': p['name'], 'programname': PNAME, 'totalhours': '3.00', 'unenrollbutton': "<button value='%d'>-</button>" % p['census']}
-                           for p in P if S['marks'][p['cid']] == 1]})
+                           for p in P if mk[p['cid']] == 1]})
     if path == '/groupsession/listsupervisor':
         ds = prm.get('datestart', TODAY); de = prm.get('dateend', TODAY)
         made = S.get('created') and S.get('create_mode') != 'phantom'  # 2.5.12: 'phantom' = LightningStep names a group that never shows
-        ok = ds <= TODAY <= de and not (S.get('nosess') and not made)  # 2.5.11: a day with no group yet
-        one = lambda i: {'id': i, 'location_id': 21, 'groupname': PROG + ' (Cross Hope by Restaura)', 'datedoc': TODAY + ' 00:00:00',
+        sd = S['sdate']  # 2.10.0: the group's date (its page's date box can move it)
+        ok = ds <= sd <= de and not (S.get('nosess') and not made)  # 2.5.11: a day with no group yet
+        one = lambda i, d=sd: {'id': i, 'location_id': 21, 'groupname': PROG + ' (Cross Hope by Restaura)', 'datedoc': d + ' 00:00:00',
                          'timestart': '10:30:00', 'timestop': '13:30:00', 'providername': 'Connie Taute'}
         two = S.get('create_mode') == 'two' and S.get('created')  # 2.5.12: someone else made one at the same moment
-        return J({'groupsessions': ([one(SID)] + ([one(SID + 1)] if two else [])) if ok else []})
+        out = ([one(SID)] + ([one(SID + 1)] if two else [])) if ok else []
+        if ds <= PREV <= de and S['prev'].get('sess') and sd != PREV: out.append(one(SID_PREV, PREV))  # 2.10.0: the last open day's own group
+        return J({'groupsessions': out})
     if path == '/groupsession/%d/edit' % SID: return H(session_html())
+    if path == '/groupsession/%d/edit' % SID_PREV: return H(prev_session_html())
     if re.match(r'^/groupsession/create/\d+$', path):  # 2.5.11: LightningStep makes today's group and answers with its page
         mode = S.get('create_mode', '')
         if mode == 'abort': return route.abort()  # 2.5.12: no answer at all
@@ -184,8 +247,15 @@ def handle(route, req):
         return J({'data': [{'id': 1, 'description': 'Data updated', 'created_at': (_dt.now(_Z('America/Chicago')) - _td(minutes=2)).strftime('%Y-%m-%d %H:%M'), 'name': 'Connie Taute', 'sfname': 'Connie', 'slname': 'Taute'}]})
     if m: return J({'data': [{'id': 1, 'description': 'Data updated', 'created_at': TODAY + ' 09:42', 'name': S.get('other_name', 'Connie Taute'), 'sfname': 'Connie', 'slname': 'Taute'}]})
     if path == '/groupsession/autoupdategrpsession':
+        if prm.get('fieldname') == 'datedoc':  # 2.10.0: the group page's date box (live answer, recorded 24 Dec 2026)
+            S.setdefault('moves', []).append((int(prm.get('doc_id') or 0), prm.get('fieldval')))
+            if S.get('move_mode') == 'fail':
+                return J({'responseText': 'Failed', 'message': 'You cannot create a Group Session with a future date!', 'groupsession': {'datedoc': S['sdate']}})
+            if int(prm.get('doc_id') or 0) == SID: S['sdate'] = prm['fieldval']
+            return J({'responseText': 'Success', 'fieldname': 'datedoc', 'groupnotes': [], 'duration': 180})
         S['sess'][prm['fieldname']] = prm['fieldval']; return J({'ok': 1})
     m = re.match(r'^/groupnote/(\d+)/edit$', path)
+    if m and int(m.group(1)) in prev_notes(): return H(prev_note_html(int(m.group(1))))
     if m: return H(groupnote_html(int(m.group(1))))
     m = re.match(r'^/groupnote/(\d+)$', path)
     if m and req.method == 'POST' and S.get('gn_fail'): return route.fulfill(status=500, content_type='text/html', body='<html>Server error</html>')
@@ -241,6 +311,8 @@ def run(steps):
         _ch = os.environ.get('CHROME', '/usr/bin/google-chrome')
         b = pw.chromium.launch(**({'executable_path': _ch} if os.path.exists(_ch) else {}), args=['--no-sandbox'])
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2, timezone_id='America/Chicago')
+        if PIN:  # 2.10.0: the browser's today is the practice day (10:00 AM Central), and time runs on from there
+            ctx.clock.install(time=TODAY + 'T10:00:00-06:00'); ctx.clock.resume()
         ctx.route('https://chtc.lightningstep.com/**', handle)
         pg = ctx.new_page()
         pg.on('dialog', lambda d: d.accept())

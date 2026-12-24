@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.9.3
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. 2.9.2: review fixes. 2.9.3: three more excused reasons for a stay away (Psychiatric or detox stay, Jail or lockup, Out of town (family visit)). Built from ls-forms.user.js by tools/build-ca.py.
+// @version      2.10.0
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. 2.9.2: review fixes. 2.9.3: three more excused reasons for a stay away (Psychiatric or detox stay, Jail or lockup, Out of town (family visit)). 2.10.0: safeguards against the wrong day (TODAY or PAST DAY badge, a warning when the last open day isn't finished, no group on a closed day, and the last open day's group can be made here). Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -39,6 +39,31 @@ var GA = (function () {
   var tok = function () { return document.querySelector('meta[name="csrf-token"]').content; };
   var t12 = function (hm) { var m = String(hm || '').match(/^(\d{1,2}):(\d{2})/); if (!m) return String(hm || ''); var h = +m[1] % 24; return (h % 12 || 12) + ':' + m[2] + ' ' + (h < 12 ? 'AM' : 'PM'); };
   var usDate = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[2] + '/' + m[3] + '/' + m[1] : String(iso || ''); };
+  // 2.10.0 (Mendy, 24 Dec 2026, after Wednesday's attendance went on Christmas Eve's date): the clinic's closed days,
+  // the same list as Tamara's Morning check (Office Tools 0.6.3, mcHolidays) and Abigail's dashboard: New Year's Day,
+  // Memorial Day, July 4, Labor Day, Thanksgiving and the day after, Christmas Eve (weekdays only) and Christmas. A
+  // Saturday holiday is kept the Friday before, a Sunday one the Monday after. Christmas on a Saturday is kept Friday
+  // the 24th and Christmas Eve moves to Thursday the 23rd (Mendy, 17 Dec 2026).
+  function holidaysOf(y) {
+    var nth = function (mo, dow, n) { if (n > 0) { var f = new Date(Date.UTC(y, mo, 1)); return new Date(Date.UTC(y, mo, 1 + (dow - f.getUTCDay() + 7) % 7 + 7 * (n - 1))); } var l = new Date(Date.UTC(y, mo + 1, 0)); return new Date(Date.UTC(y, mo, l.getUTCDate() - (l.getUTCDay() - dow + 7) % 7)); };
+    var kept = function (d) { var w = d.getUTCDay(); if (w === 6) d.setUTCDate(d.getUTCDate() - 1); if (w === 0) d.setUTCDate(d.getUTCDate() + 1); return d; };
+    var iso = function (d) { return d.toISOString().slice(0, 10); };
+    var L = {}; L[iso(kept(new Date(Date.UTC(y, 0, 1))))] = 'New Year\'s Day'; L[iso(nth(4, 1, -1))] = 'Memorial Day'; L[iso(kept(new Date(Date.UTC(y, 6, 4))))] = 'Independence Day'; L[iso(nth(8, 1, 1))] = 'Labor Day';
+    var tg = nth(10, 4, 4); L[iso(tg)] = 'Thanksgiving'; L[iso(new Date(tg.getTime() + 864e5))] = 'the day after Thanksgiving';
+    var ce = new Date(Date.UTC(y, 11, 24)); if (new Date(Date.UTC(y, 11, 25)).getUTCDay() === 6) L[iso(new Date(Date.UTC(y, 11, 23)))] = 'Christmas Eve'; else if (ce.getUTCDay() > 0 && ce.getUTCDay() < 6) L[iso(ce)] = 'Christmas Eve';
+    L[iso(kept(new Date(Date.UTC(y, 11, 25))))] = 'Christmas';
+    return L;
+  }
+  var holidayName = function (iso) { var y = +String(iso || '').slice(0, 4); return y ? holidaysOf(y)[iso] || holidaysOf(y + 1)[iso] || '' : ''; };
+  var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var isoDay = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null; };
+  var weekdayName = function (iso) { var d = isoDay(iso); return d ? WEEKDAYS[d.getUTCDay()] : ''; };
+  // "Wednesday 12/23/2026"
+  var dayLabel = function (iso) { var w = weekdayName(iso); return (w ? w + ' ' : '') + usDate(iso); };
+  // Why the clinic is closed on a day, '' when it's open: the holiday's name, or Saturday or Sunday.
+  var closedWhy = function (iso) { var d = isoDay(iso); if (!d) return ''; var h = holidayName(iso); if (h) return h; var w = d.getUTCDay(); return w === 0 || w === 6 ? WEEKDAYS[w] : ''; };
+  // The last open day before a day: Monday's is the Friday before, and a closed day is skipped. "YYYY-MM-DD" in and out.
+  var lastOpenDay = function (iso) { var d = isoDay(iso); if (!d) return ''; for (var i = 0; i < 15; i++) { d.setUTCDate(d.getUTCDate() - 1); var s = d.toISOString().slice(0, 10); if (!closedWhy(s)) return s; } return ''; };
   var COLOR = '#15803d';
   var LOC = 21;
   var PKEY = 'lsga-program';
@@ -211,13 +236,14 @@ var GA = (function () {
     var body = $id('lsga-body'); if (!body) return;
     var p = state.program, s = state.sessions[p] || [], today = state.date === todayCT();
     [].forEach.call(document.querySelectorAll('#lsga [data-prog]'), function (b) { var on = b.getAttribute('data-prog') === p; b.style.background = on ? COLOR : '#fff'; b.style.color = on ? '#fff' : COLOR; });
-    var html = '<div id="lsga-day" data-day="' + esc(state.date) + '" data-prog="' + p + '" style="margin-top:6px">Showing <b>' + p + ', ' + esc(usDate(state.date)) + '</b></div>';
+    var why = closedWhy(state.date); // 2.10.0: the weekday, TODAY or PAST DAY, and a closed day, like the C.A. box
+    var html = '<div id="lsga-day" data-day="' + esc(state.date) + '" data-prog="' + p + '" style="margin-top:6px">Showing <b>' + p + ', ' + esc(dayLabel(state.date)) + '</b> <b style="color:' + (today ? '#166534">TODAY' : '#92400e">PAST DAY') + '</b>' + (why ? ' <b style="color:#991b1b">Clinic closed: ' + esc(why) + '</b>' : '') + '</div>';
     // 2.5.8: the message stays in view at the top of the panel while scrolling a long list (a click at the bottom of a
     // 19-person PHP list used to answer 3,000 px above, out of sight).
     html += state.msg ? '<div id="lsga-msg" style="margin:6px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9;position:sticky;top:-16px;z-index:3;border:2px solid #94a3b8;box-shadow:0 2px 6px rgba(0,0,0,.15);">' + state.msg + '</div>' : '';
     if (!s.length) {
-      html += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + p + ' group is set up for ' + usDate(state.date) + '.' +
-        (today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It makes the new group with you as the provider and today\'s ' + p + ' patients on its list. This window stays open.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
+      html += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + p + ' group is set up for ' + esc(dayLabel(state.date)) + '.' +
+        (today && why ? ' The clinic is closed today (' + esc(why) + '), so there is no group to make. Doing an earlier day? Pick that day above.' : today ? ' <button type="button" id="lsga-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + p + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">It makes the new group with you as the provider and today\'s ' + p + ' patients on its list. This window stays open.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
     } else if (s.length > 1) {
       // 2.4.2: two or more groups for one program and day. Marking is locked (7 Dec 2026: a second set of notes was made this way).
       html += '<div id="lsga-locked" style="margin-top:10px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>There are ' + s.length + ' ' + p + ' groups for ' + esc(usDate(state.date)) + '. Marking is locked.</b> Marking here would make a second note for the same patients. Tell Mendy which group stays.<ul style="margin:6px 0 0 18px;padding:0">' +
@@ -357,6 +383,9 @@ var GA = (function () {
   async function makeGroupToday(p, ui) {
     var d = todayCT();
     if (ui.date() !== d) { ui.say(redText('Make works only for today. Pick today\'s date first.')); return false; }
+    // 2.10.0: never on a day the clinic is closed (24 Dec 2026: Wednesday's attendance was put on a group made on Christmas Eve).
+    var why = closedWhy(d);
+    if (why) { ui.say(redText('The clinic is closed today (' + why + '), so no group is made here. Taking attendance for an earlier day? Pick that day first. If there really was a ' + p + ' group today, ask Mendy.')); return false; }
     async function check(after) {
       ui.say('Checking LightningStep...');
       if (!(await ui.reload()) || ui.date() !== d) { ui.say(redText('The day or group changed while checking. Nothing was made.')); return false; }
@@ -367,8 +396,11 @@ var GA = (function () {
       return true;
     }
     if (!(await check(false))) return false;
+    // 2.10.0: the day and date in the question, and a warning first when the last open day isn't finished.
+    var warn = ''; if (ui.lastDayWarn) { try { warn = (await ui.lastDayWarn(p)) || ''; } catch (e) { warn = ''; } }
     ui.say('');
-    if (!confirm('Make today\'s ' + p + ' group? You will be its provider.')) return false;
+    if (!confirm((warn ? 'WAIT: ' + warn + '\nIf you are taking attendance for that day, click Cancel and pick it first.\n\n' : '') +
+      'Make the ' + p + ' group for TODAY, ' + dayLabel(d) + '?\n\nYou will be its provider.' + (warn ? '' : '\n\nTaking attendance for an earlier day? Click Cancel and pick that day first.'))) return false;
     if (!(await check(true))) return false; // the question can sit open for minutes: check again right before making
     ui.say('Making today\'s ' + p + ' group...');
     var id;
@@ -386,6 +418,60 @@ var GA = (function () {
     if (has && list.length === 1) { madeSet(d, p, 0); return true; }
     if (list.length > 1) { madeSet(d, p, 0); ui.say(redText('There are now ' + list.length + ' ' + p + ' groups for today. Don\'t mark anyone yet. Tell Mendy which one stays.')); return false; }
     ui.say(redText('LightningStep answered with group ' + id + ', but it isn\'t showing for today at Cross Hope. Don\'t click Make again. Tell Mendy.'));
+    return false;
+  }
+  // 2.10.0: the last open day's group, made the way LightningStep's own group page does it (recorded 24 Dec 2026 on
+  // demo patients, docs/recording-past-day-group-2026-12-24.md): the group is made for today (create, as above), then its
+  // date box saves the day: POST /groupsession/autoupdategrpsession {doc_id, fieldname datedoc, fieldval} answers
+  // {"responseText":"Success","fieldname":"datedoc",...}. Notes and attendance marked in it land on that day.
+  // Only for the last open day before today, only when that day has no group, and never for a closed day.
+  // ui: as makeGroupToday's. Returns true only when that day's list shows exactly the new group and today's doesn't.
+  async function makeGroupFor(day, p, ui) {
+    var today = todayCT(), last = lastOpenDay(today);
+    if (ui.date() !== day) { ui.say(redText('The day changed. Nothing was made.')); return false; }
+    if (day !== last || closedWhy(day)) { ui.say(redText('Only the last open day\'s group (' + dayLabel(last) + ') can be made here. Ask Mendy for ' + dayLabel(day) + '.')); return false; }
+    async function check(after) {
+      ui.say('Checking LightningStep...');
+      if (!(await ui.reload()) || ui.date() !== day) { ui.say(redText('The day or group changed while checking. Nothing was made.')); return false; }
+      var list = ui.list(), mk = madeGet(day, p);
+      if (mk && list.some(function (s) { return s.id === mk; })) { madeSet(day, p, 0); mk = 0; }
+      if (mk || madeGet(today, p)) { ui.say(redText('A ' + p + ' group was made a short while ago (LightningStep group ' + (mk || madeGet(today, p)) + '), but it isn\'t showing where it should. Don\'t make another one. Tell Mendy.')); return false; }
+      if (list.length) { ui.say(dayLabel(day) + '\'s ' + p + ' group is already there' + (after ? ' (someone made it a moment ago)' : '') + '. Nothing new was made.'); return false; }
+      return true;
+    }
+    if (!(await check(false))) return false;
+    ui.say('');
+    if (!confirm('Make the ' + p + ' group for ' + dayLabel(day).toUpperCase() + ', a past day?\n\nOnly do this if that group met and nobody made it in LightningStep. You will be its provider.')) return false;
+    if (!(await check(true))) return false;
+    ui.say('Making ' + dayLabel(day) + '\'s ' + p + ' group...');
+    var id;
+    try { id = await createToday(p); }
+    catch (e) { if (!e.signedOut) { try { await ui.reload(); } catch (e2) {} } ui.say(redText(e.message || e)); return false; }
+    // Until its date is moved, the new group sits on today: both markers hold Make shut, in every tab of this browser.
+    madeSet(day, p, id); madeSet(today, p, id);
+    var mv = null;
+    try { mv = await send('POST', '/groupsession/autoupdategrpsession', { doc_id: id, fieldname: 'datedoc', fieldval: day }); } catch (e) { mv = null; }
+    var moved = !!(mv && mv.ok && mv.json && /^success$/i.test(String(mv.json.responseText || '')));
+    if (!moved) {
+      var why = mv && mv.json && mv.json.message ? ' LightningStep said: ' + attStrip(mv.json.message) + '.' : '';
+      ui.say(redText('LightningStep made a ' + p + ' group (group ' + id + '), but it is still on today, ' + dayLabel(today) + ', not ' + dayLabel(day) + '.' + why + ' Don\'t mark anyone in it. Tell Mendy.'));
+      try { await ui.reload(); } catch (e3) {}
+      return false;
+    }
+    var list = [];
+    for (var i = 0; i < 2; i++) {
+      try { await ui.reload(); } catch (e4) {}
+      list = ui.list();
+      if (list.some(function (s) { return s.id === id; })) break;
+      if (i === 0) await new Promise(function (res) { setTimeout(res, 2000); });
+    }
+    var todays = [];
+    try { todays = pickSessions(await readJson('/groupsession/listsupervisor', { datestart: today, dateend: today, provider_id: 0, location_id: LOC, subprogram_id: 0 }), LOC)[p] || []; } catch (e5) { todays = null; }
+    var has = list.some(function (s) { return s.id === id; });
+    if (todays && todays.some(function (s) { return s.id === id; })) { ui.say(redText('Group ' + id + ' still shows on today, ' + dayLabel(today) + '. Don\'t mark anyone in it. Tell Mendy.')); return false; }
+    if (has && list.length === 1) { madeSet(day, p, 0); if (todays) madeSet(today, p, 0); return true; }
+    if (list.length > 1) { madeSet(day, p, 0); madeSet(today, p, 0); ui.say(redText('There are now ' + list.length + ' ' + p + ' groups for ' + dayLabel(day) + '. Don\'t mark anyone yet. Tell Mendy which one stays.')); return false; }
+    ui.say(redText('LightningStep moved group ' + id + ' to ' + dayLabel(day) + ', but it isn\'t showing there. Don\'t click Make again. Tell Mendy.'));
     return false;
   }
   async function makeToday() {
@@ -427,7 +513,7 @@ var GA = (function () {
     refresh('');
   }
 
-  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, createToday: createToday, makeGroupToday: makeGroupToday, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
+  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, createToday: createToday, makeGroupToday: makeGroupToday, makeGroupFor: makeGroupFor, holidayName: holidayName, closedWhy: closedWhy, lastOpenDay: lastOpenDay, dayLabel: dayLabel, weekdayName: weekdayName, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
 })();
 
 // ---------- for C.A. (2.5.0, 8 Dec 2026) ----------
@@ -689,7 +775,7 @@ var CA = (function () {
       if (st.busy) return; await flush();
       // 2.5.10: Check again loads their version where a yellow box is open; it asks first, since her text there goes away.
       if (confCount() && !confirm('Check again loads the other person\'s version for: ' + Object.keys(AS.conf).map(function (k) { return AS.conf[k].what; }).join(', ') + '.\nWhat you wrote there goes away.\n\nCheck again?')) return;
-      Object.keys(AS.conf).forEach(theirs); refresh('');
+      Object.keys(AS.conf).forEach(theirs); LAST = {}; refresh(''); // 2.10.0: Check again reads the last open day fresh too
     };
     // 2.5.10: switching day or program asks first when a yellow box is open, and starts the status fresh.
     var leaveOk = function () {
@@ -723,17 +809,41 @@ var CA = (function () {
     adoptRescue(); // 2.6.1 review 2: another tab's unsaved writing for this day, if that tab has gone quiet
     try {
       if (await reload()) {
+        updateLast(false); // 2.10.0: is the last open day before this one finished? (background, kept 2 minutes)
         if (st.resumeStep) { var rs = st.resumeStep; st.resumeStep = 0; if ((st.sessions[st.program] || []).length === 1) { go(rs); return; } } // 2.5.12
         draw(); if (st.step === 2) loadNotes(); else if (st.step === 1) peekAbsent(); // 2.9.1
       }
     } catch (e) { body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message) + ' Make sure you are signed in, then click Check again.</div>'; }
   }
+  // 2.10.0 (Mendy, 24 Dec 2026): Wednesday's attendance went on a group made on Christmas Eve. The box now says which day
+  // it shows (TODAY or PAST DAY, with the weekday), warns when the last open day before it isn't finished, and can make
+  // the last open day's group itself (A.makeGroupFor).
+  function dayBadge() {
+    var today = st.date === A.todayCT(), why = A.closedWhy(st.date);
+    return ' <span style="display:inline-block;margin-left:6px;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:700;' + (today ? 'background:#dcfce7;color:#166534;border:2px solid #16a34a">TODAY' : 'background:#fef3c7;color:#92400e;border:2px solid #d97706">PAST DAY') + '</span>' +
+      (why ? ' <span style="display:inline-block;margin-left:6px;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:700;background:#fee2e2;color:#991b1b;border:2px solid #dc2626">Clinic closed: ' + esc(why) + '</span>' : '');
+  }
+  function lastBanner() {
+    var L = st.last;
+    if (!L || L.forDate !== st.date || !L.items.length) return '';
+    return '<div id="lsca-lastday" style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#fef3c7;border:3px solid #d97706;color:#78350f">' +
+      '<b style="font-size:16px">' + esc(A.dayLabel(L.day)) + ' isn\'t finished.</b> ' + L.items.map(function (i) { return '<b>' + esc(i.p) + ':</b> ' + esc(i.text); }).join('. ') + '.' +
+      '<div style="margin-top:6px">Doing that day? Go there first, so nothing lands on the wrong day. <button type="button" id="lsca-golast" style="margin-left:6px;padding:5px 12px;border-radius:6px;border:0;background:#b45309;color:#fff;font-weight:700;cursor:pointer">Go to ' + esc(A.dayLabel(L.day)) + '</button></div></div>';
+  }
   function head() {
-    var s = st.sessions[st.program] || [], today = st.date === A.todayCT();
-    var h = '<div style="margin-top:8px">Showing <b>' + st.program + ', ' + esc(A.usDate(st.date)) + '</b>' + (s.length === 1 ? ': ' + esc(s[0].groupName) + ', ' + esc(A.t12(s[0].start)) + ' to ' + esc(A.t12(s[0].stop)) + '. Provider (signs the notes): <b>' + esc(s[0].provider || 'none') + '</b>. <a href="/groupsession/' + s[0].id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the group</a>' : '') + '</div>';
+    var s = st.sessions[st.program] || [], today = st.date === A.todayCT(), why = A.closedWhy(st.date);
+    var canPast = !today && !why && st.date === A.lastOpenDay(A.todayCT());
+    var h = '<div style="margin-top:8px;font-size:16px">Showing <b>' + st.program + ', ' + esc(A.dayLabel(st.date)) + '</b>' + dayBadge() + '</div>' +
+      (s.length === 1 ? '<div style="margin-top:4px">' + esc(s[0].groupName) + ', ' + esc(A.t12(s[0].start)) + ' to ' + esc(A.t12(s[0].stop)) + '. Provider (signs the notes): <b>' + esc(s[0].provider || 'none') + '</b>. <a href="/groupsession/' + s[0].id + '/edit" target="_blank" rel="noopener" style="color:#1a73e8">Open the group</a></div>' : '');
+    h += lastBanner();
     if (st.msg) h += '<div id="lsca-msg" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + st.msg + '</div>';
     if (s.length === 1) h += statusHtml(); // 2.5.10: the save status shows on every step, so nothing unsaved hides on step 1 or 3
-    if (!s.length) h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + st.program + ' group is set up for ' + esc(A.usDate(st.date)) + '.' + (today ? ' <button type="button" id="lsca-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make today\'s ' + st.program + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">The person signed in becomes the group\'s provider. Use Connie\'s login, so she can sign the notes.</div>' : ' Only today\'s group can be made here. Ask Mendy for a past day.') + '</div>';
+    var mkNote = '<div style="font-size:13px;color:#555;margin-top:4px">The person signed in becomes the group\'s provider. Use Connie\'s login, so she can sign the notes.</div>';
+    if (!s.length) h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + st.program + ' group is set up for ' + esc(A.dayLabel(st.date)) + '.' +
+      (today && why ? ' The clinic is closed today (' + esc(why) + '), so there is no group to make. Taking attendance for an earlier day? Pick that day above.' :
+       today ? ' <button type="button" id="lsca-make" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + COLOR + ';color:#fff;font-weight:600;cursor:pointer">Make TODAY\'s ' + st.program + ' group (' + esc(A.dayLabel(st.date)) + ')</button>' + mkNote :
+       canPast ? ' <button type="button" id="lsca-makepast" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:#b45309;color:#fff;font-weight:600;cursor:pointer">Make ' + esc(A.dayLabel(st.date)) + '\'s ' + st.program + ' group</button><div style="font-size:13px;color:#555;margin-top:4px">Only if that group met and nobody made it in LightningStep. The person signed in becomes the group\'s provider. Use Connie\'s login, so she can sign the notes.</div>' :
+       ' Only today\'s group and the last open day\'s group (' + esc(A.dayLabel(A.lastOpenDay(A.todayCT()))) + ') can be made here. Ask Mendy for this day.') + '</div>';
     else if (s.length > 1) h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>There are ' + s.length + ' ' + st.program + ' groups for ' + esc(A.usDate(st.date)) + '. Everything is locked.</b> Working here would make a second note for the same patients. Tell Mendy which group stays.</div>';
     return h;
   }
@@ -747,6 +857,8 @@ var CA = (function () {
     body.innerHTML = h;
     asStatus();
     var mk = $id('lsca-make'); if (mk) mk.onclick = makeToday;
+    var mp = $id('lsca-makepast'); if (mp) mp.onclick = makePast; // 2.10.0
+    var gl = $id('lsca-golast'); if (gl) gl.onclick = goLast; // 2.10.0
     if (locked) return;
     if (st.step === 1) wireAtt(); else if (st.step === 2) wireNote(); else wireInd();
   }
@@ -767,7 +879,9 @@ var CA = (function () {
     }
     h += '<table style="width:100%;border-collapse:collapse;margin-top:10px;font-size:15px">' + list.map(function (r) {
       var who = esc(r.short) + (r.charged ? ' <span style="font-size:12px;background:#fee2e2;color:#991b1b;border-radius:4px;padding:0 5px">Billed</span>' : '') + (r.mark ? ' <span style="font-size:12px;color:#555">(saved: ' + esc(LBL[r.mark]) + ')</span>' : '');
-      if (r.notOnCensus) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:#b91c1c">Not on the ' + st.program + ' census that day. Ask Mendy.</td></tr>';
+      // 2.10.0: a group made for a past day lists today's census, so someone who started after that day is on its list.
+      // Not marked and no note: nothing to do. Marked or with a note while not on the census: a real problem.
+      if (r.notOnCensus) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:' + (r.mark || r.noteId ? '#b91c1c">Not on the ' + st.program + ' census that day. Ask Mendy.' : '#6b7280">Not on the ' + st.program + ' census that day, so there is nothing to mark.') + '</td></tr>';
       if (!r.clientId) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:#b45309">Not on this group\'s list. Ask Mendy.</td></tr>';
       return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + (!r.enrolled ? ' <span style="font-size:12px;color:#0369a1">(gets added to the group)</span>' : '') + '</td>' + [1, 2, 3].map(function (t) {
         var on = st.want[r.clientId] === t, col = t === 1 ? '#15803d' : t === 2 ? '#b45309' : '#b91c1c';
@@ -820,7 +934,11 @@ var CA = (function () {
     var list = changes(); if (!list.length) return;
     var here = list.filter(function (r) { return st.want[r.clientId] === 1; }), away = list.filter(function (r) { return st.want[r.clientId] !== 1; });
     var redo = list.filter(function (r) { return r.mark; });
-    if (!confirm('Save attendance for ' + st.program + ', ' + A.usDate(st.date) + '?\n\nHere: ' + (here.map(function (r) { return r.short; }).join(', ') || 'nobody') + '\nNot there: ' + (away.map(function (r) { return r.short + ' (' + LBL[st.want[r.clientId]] + ')'; }).join(', ') || 'nobody') + (redo.length ? '\n\nChanged from before: ' + redo.map(function (r) { return r.short; }).join(', ') + '. Their notes are kept. Step 2 fixes what the notes say.' : ''))) return;
+    // 2.10.0: the day in words, and a warning first when this is today and the last open day isn't finished (or today is closed).
+    var isToday = st.date === A.todayCT(), shut = A.closedWhy(st.date), warn = '';
+    if (isToday) { st.busy = true; try { warn = await lastDayWarn(); } catch (e) { warn = ''; } finally { st.busy = false; } }
+    if (!confirm((shut ? 'WAIT: the clinic is closed on ' + A.dayLabel(st.date) + ' (' + shut + ').\n\n' : '') + (warn ? 'WAIT: ' + warn + '\nAre these marks really for TODAY? If they are for that day, click Cancel and pick it first.\n\n' : '') +
+      'Save attendance for ' + st.program + ', ' + A.dayLabel(st.date) + (isToday ? ' (TODAY)' : '') + '?\n\nHere: ' + (here.map(function (r) { return r.short; }).join(', ') || 'nobody') + '\nNot there: ' + (away.map(function (r) { return r.short + ' (' + LBL[st.want[r.clientId]] + ')'; }).join(', ') || 'nobody') + (redo.length ? '\n\nChanged from before: ' + redo.map(function (r) { return r.short; }).join(', ') + '. Their notes are kept. Step 2 fixes what the notes say.' : ''))) return;
     st.busy = true; var bad = [];
     try {
       var pin = session(), day = st.date;
@@ -850,10 +968,80 @@ var CA = (function () {
     var p = st.program;
     st.busy = true;
     try {
-      var ok = await A.makeGroupToday(p, { date: function () { return st.date; }, reload: reload, list: function () { return st.sessions[p] || []; }, say: function (h) { st.msg = h; draw(); } });
+      var ok = await A.makeGroupToday(p, { date: function () { return st.date; }, reload: reload, list: function () { return st.sessions[p] || []; }, say: function (h) { st.msg = h; draw(); }, lastDayWarn: lastDayWarn });
       if (ok) st.msg = '<b style="color:#15803d">Today\'s ' + p + ' group is made. Mark who was here below.</b>';
     } catch (e) { st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; }
     finally { st.busy = false; draw(); }
+  }
+  // 2.10.0: the last open day's group (A.makeGroupFor), only offered on that day when it has no group.
+  async function makePast() {
+    if (st.busy) return;
+    var p = st.program, day = st.date;
+    st.busy = true;
+    try {
+      var ok = await A.makeGroupFor(day, p, { date: function () { return st.date; }, reload: reload, list: function () { return st.sessions[p] || []; }, say: function (h) { st.msg = h; draw(); } });
+      if (ok) { delete LAST[day]; st.msg = '<b style="color:#15803d">' + esc(A.dayLabel(day)) + '\'s ' + p + ' group is made. Mark who was here below.</b>'; }
+    } catch (e) { st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; }
+    finally { st.busy = false; draw(); }
+  }
+
+  // ---------- 2.10.0: is the last open day finished? ----------
+  // For the last open day before the day shown, both programs: no group, two groups, people on the census not marked,
+  // and Present notes with no text. Demo patients (first name Demo) are left out: they stay unmarked on purpose. Each
+  // Present note is read the way step 2 reads it. Read only. An answer is kept for 2 minutes, per day.
+  var LAST = {};
+  async function lastDayStatus(forDate, force) {
+    var day = A.lastOpenDay(forDate); if (!day) return null;
+    var c = LAST[day]; if (!force && c && Date.now() - c.at < 120000) return c;
+    var items = [];
+    for (var pi = 0; pi < 2; pi++) {
+      var p = ['PHP', 'IOP'][pi];
+      var r = await A.load(day, p);
+      var census = (r.rows || []).filter(function (x) { return !x.notOnCensus && !/^demo\|/.test(x.key || ''); });
+      if (!census.length) continue;
+      var s = (r.sessions && r.sessions[p]) || [];
+      if (!s.length) { items.push({ p: p, text: 'no group in LightningStep (' + census.length + ' on the census)' }); continue; }
+      if (s.length > 1) { items.push({ p: p, text: s.length + ' groups that day (only one should be there)' }); continue; }
+      var notMarked = census.filter(function (x) { return !x.mark; }).length;
+      var pres = census.filter(function (x) { return x.mark === 1 && x.noteId; });
+      var empty = 0, unread = 0;
+      for (var i = 0; i < pres.length; i++) {
+        try { var n = await readNote(pres[i].noteId); if (!n.eie && !n.signed && !strip(n.data)) empty++; } catch (e) { unread++; }
+      }
+      var bits = [];
+      if (notMarked) bits.push(notMarked + ' not marked');
+      if (empty) bits.push(empty + (empty === 1 ? ' note' : ' notes') + ' not written');
+      if (unread) bits.push(unread + (unread === 1 ? ' note' : ' notes') + ' couldn\'t be read');
+      if (bits.length) items.push({ p: p, text: bits.join(', ') });
+    }
+    var out = { day: day, items: items, at: Date.now() };
+    LAST[day] = out;
+    return out;
+  }
+  // Fills st.last for the day shown (in the background) and redraws when it's still that day.
+  async function updateLast(force) {
+    var forDate = st.date;
+    try {
+      var L = await lastDayStatus(forDate, force);
+      if (st.date !== forDate || !$id('lsca')) return;
+      st.last = L ? { forDate: forDate, day: L.day, items: L.items } : null;
+      if (!st.busy) draw();
+    } catch (e) {}
+  }
+  // The warning for Make and Save attendance on today, '' when the last open day is finished (or couldn't be read).
+  async function lastDayWarn() {
+    var L = null; try { L = await lastDayStatus(st.date); } catch (e) { L = null; }
+    if (!L || !L.items.length) return '';
+    return A.dayLabel(L.day) + ' isn\'t finished (' + L.items.map(function (i) { return i.p + ': ' + i.text; }).join('; ') + ').';
+  }
+  async function goLast() {
+    var L = st.last; if (!L || st.busy) return;
+    await flush();
+    if (AS.err || confCount() || draft().dirty) { if (!confirm('Some writing for this day isn\'t saved yet. It stays in this tab for this day.\n\nGo to ' + A.dayLabel(L.day) + ' anyway?')) return; }
+    AS.conf = {}; AS.err = ''; AS.lastOk = 0; AS.kept = []; AS.keptMsg = ''; st.shown = null;
+    st.date = L.day; st.chosenOn = A.todayCT(); st.want = {}; st.notes = {}; st.step = 1;
+    var di = $id('lsca-date'); if (di) di.value = st.date;
+    refresh('');
   }
 
   // ---------- 2. group note ----------
