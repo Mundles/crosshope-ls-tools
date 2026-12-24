@@ -208,10 +208,11 @@ def handle(route, req):
                 rows.append({'modelname': 'prognote', 'title': 'Individual Note', 'doc_id': pid, 'agedays': 0, 'datedoc': TODAY[5:7] + '/' + TODAY[8:10] + '/' + TODAY[:4], 'fname': f, 'lname': l})
         return J({'data': rows})
     if path in ('/attendance/enrolleddatatable', '/attendance/attendeddatatable'):
-        mk = day_marks(prm.get('datechosen', TODAY))
+        mk = dict(day_marks(prm.get('datechosen', TODAY)))
+        for c in S.get('not_on_census', ()): mk[c] = -1  # 2.10.0: on the group's list but not on the census that day
         if path == '/attendance/enrolleddatatable':
             return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': PNAME, 'program': "<select><option value='%s' selected>%s</option></select>" % (PSVC, PROG)}
-                               for p in P if mk[p['cid']] != 1]})
+                               for p in P if mk[p['cid']] not in (1, -1)]})
         return J({'data': [{'name': p['name'], 'programname': PNAME, 'totalhours': '3.00', 'unenrollbutton': "<button value='%d'>-</button>" % p['census']}
                            for p in P if mk[p['cid']] == 1]})
     if path == '/groupsession/listsupervisor':
@@ -315,7 +316,7 @@ def handle(route, req):
 def run(steps):
     with sync_playwright() as pw:
         _ch = os.environ.get('CHROME', '/usr/bin/google-chrome')
-        b = pw.chromium.launch(**({'executable_path': _ch} if os.path.exists(_ch) else {}), args=['--no-sandbox'])
+        b = pw.chromium.launch(**({'executable_path': _ch} if os.path.exists(_ch) else {}), args=['--no-sandbox', '--host-resolver-rules=MAP chtc.lightningstep.com ~NOTFOUND'])
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2, timezone_id='America/Chicago')
         if PIN:  # 2.10.0: the browser's today is the practice day (10:00 AM Central), and time runs on from there
             ctx.clock.install(time=TODAY + 'T10:00:00-06:00'); ctx.clock.resume(); _PIN_T0[0] = _time.time()
@@ -334,7 +335,7 @@ def run(steps):
 if __name__ == '__main__':
     import importlib
     mod = importlib.import_module(sys.argv[1])
-    mod.S = S; mod.SCRIPTS = SCRIPTS
+    mod.S = S; mod.SCRIPTS = SCRIPTS; mod.now_ct = now_ct
     errs = run(mod.steps)
     print('page errors:', errs)
     if hasattr(mod, 'verify'):

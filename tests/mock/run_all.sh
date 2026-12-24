@@ -104,4 +104,6 @@ run TODAY=2026-12-24 PROG=PHP python3 run_mock.py flow_safe_holiday
 run TODAY=2026-12-24 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_safe_holiday
 run TODAY=2026-12-22 PROG=PHP python3 run_mock.py flow_safe_lastday
 run TODAY=2026-12-22 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_safe_lastday
+run TODAY=2026-12-22 PROG=PHP python3 run_mock.py flow_safe_review
+run TODAY=2026-12-22 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_safe_review
 if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi
