@@ -4,6 +4,7 @@
 # (b) A newest audit row one minute "ahead" of the PC's clock (PC 20 s slow, HH:MM truncation) gives ago = -1, which is
 #     dropped by `ago >= 0`, so the freshest edits get no warning.
 from datetime import datetime, timedelta
+now_ct = None  # set by run_mock.py
 from zoneinfo import ZoneInfo
 S = None
 R = {}
@@ -20,7 +21,7 @@ def steps(pg):
     dialogs = []
     pg.on('dialog', lambda d: dialogs.append(d.message[:60]))
     def act(route, req):
-        t = (datetime.now(ZoneInfo('America/Chicago')) + timedelta(minutes=ACT['delta'])).strftime('%Y-%m-%d %H:%M')
+        t = (now_ct() + timedelta(minutes=ACT['delta'])).strftime('%Y-%m-%d %H:%M')  # 2.10.0: the practice copy's clock (pinned on closed days)
         return route.fulfill(status=200, content_type='application/json', body=json.dumps({'data': [{'created_at': t, 'name': 'Christy Test', 'description': 'Data updated'}]}))
     pg.route('**/activity/datatable/**', act)
     seed(S)
