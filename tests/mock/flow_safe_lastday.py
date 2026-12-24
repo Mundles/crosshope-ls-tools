@@ -54,6 +54,7 @@ def steps(pg):
     # E. Monday with no group, and LightningStep refuses the date move.
     pg.click('#lsca-x'); pg.wait_for_timeout(500)
     S['nosess'] = True; S['created'] = 0; S['sdate'] = '2026-12-22'; S['prev'] = {'sess': False}; S['move_mode'] = 'fail'; S['moves'] = []
+    S['notes'] = {}; S['marks'] = {k: 0 for k in S['marks']}  # a new group has nobody marked and no notes (case A left notes behind)
     load(pg); open_box(pg)
     set_day(pg, '2026-12-21'); pg.wait_for_timeout(3500)
     R['e_makepast'] = bool(pg.query_selector('#lsca-makepast'))
