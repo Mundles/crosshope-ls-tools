@@ -49,6 +49,39 @@ through end to end on demo patients, PHP and IOP, and check billing.
    and moving the browser's clock in the shared Chrome is unsafe (below). Its two calls are the recorded ones and were
    used for real on Wednesday IOP 1763; its logic is proven in the practice copy (made, moved once, refused move).
 
+## Fresh-eyes review (24 Dec, afternoon) and what changed after it
+- Must fix, all fixed: (1) a past-day Make whose create failed after LightningStep made the group could let a second
+  click make another; (2) nothing checked that create answered with a new group (it can answer with today's own);
+  (3) the background last-day check redrew the whole box and took away what she was typing.
+- Should fix, fixed: Save attendance built its lists before the check finished (a pick during the wait could save
+  something the question didn't show); the today marker could stay stuck; the census is now read for any day (a
+  moved group lists today's census); the last-day result is cached and cleared after saves; a failed check now says
+  "Couldn't check" instead of looking finished; `flow_rev_rvsign` used the real clock (fails on closed days).
+- Nits taken: Present with a retired or missing note counts as "here with no note"; "Make past day" isn't offered
+  when the program had nobody on the census; the practice Chrome can't reach the real tenant
+  (`--host-resolver-rules`); the shared leave check for Go to.
+- New practice flow `flow_safe_review` (8 cases, one per finding), both scripts: PASS locally (V). Commit e695a2c.
+
+## Final live pass on the reviewed code (commit e695a2c, 24 Dec, 4:00 to 4:12 PM ET)
+- Today, read only: TODAY + "Clinic closed: Christmas Eve", no Make button, Wednesday banner with the right counts (V).
+- Practice groups on Sunday 12/20 made with the connector (PHP 1766, IOP 1767, Connie provider), demo patients only:
+  - PHP: group text typed with real keys; "Saved to LightningStep at 4:05 PM" while she's still in the box (focus
+    kept); note 6970 read back dated 12/20, text there, unsigned (V).
+  - Pick up where you left off: typed Demo P.'s own line and closed the tab before it saved; the server didn't have
+    it; a new tab showed "Pick up where you left off ... Open: PHP group notes for 12/20"; Open put the line back,
+    saved it (4:09 PM) and cleared the kept copy; note 6970 read back with the line (V). Note for testers: the new
+    tab must have a different `window.name` from the closed one, or the bar is (rightly) left to the old tab.
+  - IOP: Demo W. Absent excused, reason Hospital; the question began "WAIT: the clinic is closed on Sunday
+    12/20/2026"; note 6972 "Client was absent from group today (excused). Reason: Hospital." (V).
+  - Billing: Demo P. attendance 4388 in the Charges Queue on hold until Connie signs; Demo W. no live attendance
+    row; no charges, no claims (V).
+  - Cleanup: notes 6970 (attendance unmarked) and 6972 retired, sessions 1766 and 1767 retired; 12/20 has no session,
+    marks or queue rows; test tabs' storage cleared and tabs closed (V).
+- During the pass the main Chrome's LightningStep sign-in dropped once (no logout in the sign-in log; cause not
+  tested). Signed back in with `sign_in_chrome` (lightningstep, main), JOB OK.
+- Her installed 2.9.3 opened read only on Wednesday 12/23: both groups there with Connie as provider, saved marks
+  showing (V). On today it still offers "Make today's PHP group"; 2.10.0 removes that on closed days.
+
 ## Found on the way
 - **Never shift the clock in a tab of the shared Playwright Chrome.** A test tab with `Date` moved to 11/30 was
   followed within a minute by every LightningStep tab in the main Chrome dropping to the sign-in page. Likely (U):
@@ -63,7 +96,7 @@ through end to end on demo patients, PHP and IOP, and check billing.
   the group retire on 1759 had landed (connector v1.31 candidates item 15).
 
 ## Still to do
-1. Fresh-eyes review findings, fixes, and the full suite green on the final commit.
+1. Full suite green on GitHub for commit e695a2c.
 2. Mendy's yes, then fast-forward main; check raw main serves 2.10.0 for both scripts.
 3. Staff computers: Christy's and Tamara's Tampermonkey check every 6 hours (P); Connie's copy was never confirmed.
 4. Teams note to Christy, drafted for Mendy (last, after it's live).
