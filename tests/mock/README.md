@@ -39,6 +39,8 @@ people (19 with `MANY=1`, a full PHP day), so the C.A. panel and Review & sign c
 | `flow_ca` | Screenshots of the whole C.A. run, no checks |
 | `guide_shots` | The pictures for the C.A. guide (run once with `SCRIPTS=ca/ca-tools.user.js`, once with `SCRIPTS=ls-forms.user.js`); see `tools/guide/` |
 
+**Clock (2.10.0):** on a weekend or clinic holiday, or with `TODAY=`, the practice browser's clock is pinned to the practice day (the scripts refuse Make on a closed day). Playwright's pinned clock breaks Back (bfcache) flows, so a flow that sets `NO_PIN = True` keeps the real clock (`flow_rev6_back`, `flow_rev7_back_conflict`).
+
 Settings: `SCRIPTS` (comma list of script paths, relative to the repo), `PROG` (IOP or PHP), `TODAY` (pins the browser's clock to that day, 10:00 AM Central; a run on a weekend or clinic holiday pins itself to the last open day, since 2.10.0 refuses Make on a closed day), `CHROME` (Chrome path),
 `SHOTS` (where screenshots go). Needs `pip install playwright` and Chrome or `playwright install chromium`.
 

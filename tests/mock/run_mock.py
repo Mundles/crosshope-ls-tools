@@ -313,12 +313,14 @@ def handle(route, req):
     if req.method == 'POST': return J({'data': []})
     return H(page_html('Page'))
 
-def run(steps):
+def run(steps, nopin=False):
     with sync_playwright() as pw:
         _ch = os.environ.get('CHROME', '/usr/bin/google-chrome')
         b = pw.chromium.launch(**({'executable_path': _ch} if os.path.exists(_ch) else {}), args=['--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP chtc.lightningstep.com ~NOTFOUND'])
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2, timezone_id='America/Chicago')
-        if PIN:  # 2.10.0: the browser's today is the practice day (10:00 AM Central), and time runs on from there
+        # 2.10.0: the browser's today is the practice day (10:00 AM Central), and time runs on from there. A flow with
+        # NO_PIN = True keeps the real clock: Playwright's installed clock breaks Back (bfcache) flows (seen 24 Dec 2026).
+        if PIN and not nopin:
             ctx.clock.install(time=TODAY + 'T10:00:00-06:00'); ctx.clock.resume(); _PIN_T0[0] = _time.time()
         ctx.route('https://chtc.lightningstep.com/**', handle)
         pg = ctx.new_page()
@@ -336,7 +338,7 @@ if __name__ == '__main__':
     import importlib
     mod = importlib.import_module(sys.argv[1])
     mod.S = S; mod.SCRIPTS = SCRIPTS; mod.now_ct = now_ct
-    errs = run(mod.steps)
+    errs = run(mod.steps, getattr(mod, 'NO_PIN', False))
     print('page errors:', errs)
     if hasattr(mod, 'verify'):
         bad = mod.verify(S, errs)

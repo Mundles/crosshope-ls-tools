@@ -1,4 +1,5 @@
 # 2.6.1 review 3 (10 Dec 2026): she types, it doesn't save, she leaves; someone else changes the box; she presses Back.
+NO_PIN = True  # 2.10.0: no pinned clock here (it breaks Back); this flow doesn't depend on the day
 S = None; SCRIPTS = None; R = {}
 N = 8701
 URL = 'https://chtc.lightningstep.com/prognote/%d/edit' % N
