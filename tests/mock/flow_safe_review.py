@@ -9,6 +9,15 @@
 #   6. A refused date move, then a second click: nothing more is made.
 #   7. Someone on the group's list who isn't on the census that day, unmarked: "nothing to mark".
 #   8. A failed last-day check says so ("Couldn't check").
+# Second review (24 Dec 2026, evening):
+#   9. create's answer is lost and LightningStep makes the group 1.5 seconds later: the box finds it on today and a
+#      second click makes nothing.
+#  10. create gets no answer and today's list can't be read, and nothing was made: Make today waits ("Wait 2 minutes"),
+#      and works once 2 minutes have passed with nothing new.
+#  11. A hung last-day read: Save attendance on today asks within about 10 seconds.
+#  12. A marker Make today left for a group that now shows on today doesn't block the past-day Make.
+#  13. create names a group that never shows in today's list: nothing is moved.
+import time
 S = None
 R = {'dialogs': []}
 SLOW_PREV = """(()=>{const of=window.fetch; window.fetch=function(u,o){ const s=String(u); if(s.indexOf('/groupsession/9002/edit')>-1){ return new Promise(r=>setTimeout(r,5000)).then(()=>of.apply(this,[u,o])); } return of.apply(this, arguments); };})()"""
@@ -93,7 +102,58 @@ def steps(pg):
     pg.click('#lsca-all'); pg.wait_for_timeout(300)
     n = len(R['dialogs']); pg.click('#lsca-saveatt'); pg.wait_for_timeout(4000)
     R['8_dialog'] = ' '.join(R['dialogs'][n:])
-    print('RESULTS:', {k: (v[:260] if isinstance(v, str) else v) for k, v in R.items() if k != 'dialogs'})
+    # 9
+    reset(nosess=True, prev={'sess': False}); load(pg); box(pg)
+    set_day(pg, '2026-12-21'); pg.wait_for_timeout(3000)
+    pg.evaluate("""(()=>{const of=window.fetch; window.fetch=function(u,o){ const s=String(u);
+      if(s.indexOf('/groupsession/create/')>-1){ setTimeout(()=>{of.apply(window,[u,o]).catch(()=>{});}, 1500); return Promise.reject(new TypeError('Failed to fetch')); }
+      return of.apply(this, arguments); };})()""")
+    pg.click('#lsca-makepast'); pg.wait_for_timeout(7000)
+    R['9_msg'] = text(pg); R['9_created'] = S['created']; R['9_sdate'] = S['sdate']
+    pg.click('#lsca-again'); pg.wait_for_timeout(3000)
+    if pg.query_selector('#lsca-makepast'): pg.click('#lsca-makepast'); pg.wait_for_timeout(5000)
+    R['9_created2'] = S['created']; R['9_moves'] = list(S['moves'])
+    # 10
+    reset(nosess=True, prev={'sess': False}, create_mode='abort'); load(pg); box(pg)
+    set_day(pg, '2026-12-21'); pg.wait_for_timeout(3000)
+    pg.evaluate("""(()=>{const of=window.fetch; let after=false; window.fetch=function(u,o){ const s=String(u), b=o&&o.body?String(o.body):'';
+      if(s.indexOf('/groupsession/create/')>-1) after=true;
+      if(after && !window.__ok && s.indexOf('listsupervisor')>-1 && b.indexOf('datestart=2026-12-22')>-1) return Promise.resolve(new Response('err',{status:500}));
+      return of.apply(this, arguments); };})()""")
+    pg.click('#lsca-makepast'); pg.wait_for_timeout(8000)
+    R['10_msg'] = text(pg)
+    S['create_mode'] = ''; pg.evaluate('window.__ok = true')
+    set_day(pg, '2026-12-22'); pg.wait_for_timeout(3500)
+    if pg.query_selector('#lsca-make'): pg.click('#lsca-make'); pg.wait_for_timeout(4000)
+    R['10_soon'] = text(pg); R['10_created_soon'] = S['created']
+    pg.clock.fast_forward(150000); pg.wait_for_timeout(500)
+    pg.click('#lsca-again'); pg.wait_for_timeout(3500)
+    if pg.query_selector('#lsca-make'): pg.click('#lsca-make'); pg.wait_for_timeout(5000)
+    R['10_later'] = text(pg); R['10_created_later'] = S['created']
+    # 11
+    reset(prev={'sess': True, 'marks': {1: 0, 2: 1, 3: 0, 4: 0}, 'written': True}); load(pg)
+    pg.evaluate("""(()=>{const of=window.fetch; window.fetch=function(u,o){ const s=String(u);
+      if(s.indexOf('/groupsession/9002/edit')>-1){ return new Promise(r=>setTimeout(r,40000)).then(()=>of.apply(window,[u,o])); }
+      return of.apply(this, arguments); };})()""")
+    box(pg); pg.wait_for_timeout(1500)
+    pg.click('#lsca-all'); pg.wait_for_timeout(300)
+    n = len(R['dialogs']); t0 = time.time(); pg.click('#lsca-saveatt')
+    while len(R['dialogs']) == n and time.time() - t0 < 60: pg.wait_for_timeout(500)
+    R['11_wait_s'] = round(time.time() - t0, 1); R['11_dialog'] = ' '.join(R['dialogs'][n:])
+    # 12
+    reset(prev={'sess': False}); load(pg)
+    pg.evaluate("localStorage.setItem('lsca-made|2026-12-22|PHP', '9001')")  # an older Make-today marker; group 9001 is on today
+    box(pg)
+    set_day(pg, '2026-12-21'); pg.wait_for_timeout(3000)
+    n = len(R['dialogs'])
+    if pg.query_selector('#lsca-makepast'): pg.click('#lsca-makepast'); pg.wait_for_timeout(6000)
+    R['12_dialog'] = ' '.join(R['dialogs'][n:]); R['12_msg'] = text(pg)
+    # 13
+    reset(nosess=True, prev={'sess': False}, create_mode='phantom'); load(pg); box(pg)
+    set_day(pg, '2026-12-21'); pg.wait_for_timeout(3000)
+    pg.click('#lsca-makepast'); pg.wait_for_timeout(8000)
+    R['13_msg'] = text(pg); R['13_moves'] = list(S['moves'])
+    print('RESULTS:', {k: (v[-300:] if isinstance(v, str) else v) for k, v in R.items() if k != 'dialogs'})
 
 def verify(S, errs):
     bad = []
@@ -113,4 +173,11 @@ def verify(S, errs):
     if 'nothing to mark' not in R.get('7_text', ''): bad.append('7: no nothing-to-mark line: %r' % R.get('7_text', '')[:500])
     if "Couldn't check whether Monday 12/21/2026 is finished" not in R.get('8_banner', ''): bad.append('8: failed check not shown: %r' % R.get('8_banner', ''))
     if "I couldn't check whether Monday 12/21/2026 is finished" not in R.get('8_dialog', ''): bad.append('8: failed check not in the question: %r' % R.get('8_dialog', '')[:300])
+    if R.get('9_created') != 1 or R.get('9_created2') != 1 or R.get('9_moves') or 'on TODAY' not in R.get('9_msg', ''): bad.append('9: lost answer: created %s/%s moves %s msg %r' % (R.get('9_created'), R.get('9_created2'), R.get('9_moves'), R.get('9_msg', '')[-300:]))
+    if 'Wait 2 minutes' not in R.get('10_msg', ''): bad.append('10: no wait message after no answer: %r' % R.get('10_msg', '')[-300:])
+    if R.get('10_created_soon') != 0 or 'Wait 2 minutes' not in R.get('10_soon', ''): bad.append('10: Make today not held at first: created %s msg %r' % (R.get('10_created_soon'), R.get('10_soon', '')[-300:]))
+    if R.get('10_created_later') != 1: bad.append('10: Make today still shut after 2 minutes with nothing new: created %s msg %r' % (R.get('10_created_later'), R.get('10_later', '')[-300:]))
+    if R.get('11_wait_s', 99) > 14 or 'too slow' not in R.get('11_dialog', ''): bad.append('11: Save held %ss: %r' % (R.get('11_wait_s'), R.get('11_dialog', '')[:200]))
+    if 'Make the PHP group for MONDAY' not in R.get('12_dialog', ''): bad.append('12: old Make-today marker blocked the past-day Make: %r' % R.get('12_msg', '')[-300:])
+    if R.get('13_moves') or "isn't in today's PHP list" not in R.get('13_msg', ''): bad.append('13: phantom group: moves %s msg %r' % (R.get('13_moves'), R.get('13_msg', '')[-300:]))
     return bad

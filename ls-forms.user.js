@@ -1847,7 +1847,8 @@ var GA = (function () {
   var t12 = function (hm) { var m = String(hm || '').match(/^(\d{1,2}):(\d{2})/); if (!m) return String(hm || ''); var h = +m[1] % 24; return (h % 12 || 12) + ':' + m[2] + ' ' + (h < 12 ? 'AM' : 'PM'); };
   var usDate = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[2] + '/' + m[3] + '/' + m[1] : String(iso || ''); };
   // 2.10.0 (Mendy, 24 Dec 2026, after Wednesday's attendance went on Christmas Eve's date): the clinic's closed days,
-  // the same list as Tamara's Morning check (Office Tools 0.6.3, mcHolidays) and Abigail's dashboard: New Year's Day,
+  // the list Tamara's Morning check (Office Tools 0.6.3, mcHolidays) and Abigail's dashboard use, except that those two
+  // still count the day after Thanksgiving as closed until their own update: New Year's Day,
   // Memorial Day, July 4, Labor Day, Thanksgiving, Christmas Eve (weekdays only) and Christmas. A
   // Saturday holiday is kept the Friday before, a Sunday one the Monday after. Christmas on a Saturday is kept Friday
   // the 24th and Christmas Eve moves to Thursday the 23rd (Mendy, 17 Dec 2026). The day after Thanksgiving is open:
@@ -2185,8 +2186,21 @@ var GA = (function () {
   // If LightningStep named a group that isn't in today's list, Make stays refused in every tab of this browser for the
   // day (a marker in localStorage), so a second click can't make a second group.
   var MADE_KEY = 'lsca-made|';
-  function madeGet(d, p) { try { return Number(localStorage.getItem(MADE_KEY + d + '|' + p)) || 0; } catch (e) { return 0; } }
-  function madeSet(d, p, id) { try { if (id) localStorage.setItem(MADE_KEY + d + '|' + p, String(id)); else localStorage.removeItem(MADE_KEY + d + '|' + p); } catch (e) {} }
+  // 2.10.0 second review: a marker is {id, kind, at, before}. id > 0: the group LightningStep named; -1: a group may
+  // have been made and its number isn't known (before: today's group ids read just before the create). kind 't': made
+  // by Make today; 'p': made for the last open day (it starts on today until its date moves). An older marker is just
+  // the number (kind 't').
+  function madeInfo(d, p) {
+    try {
+      var v = localStorage.getItem(MADE_KEY + d + '|' + p); if (!v) return null;
+      if (/^-?\d+$/.test(v)) return Number(v) ? { id: Number(v), kind: 't', at: 0, before: null } : null;
+      var o = JSON.parse(v); return o && o.id ? o : null;
+    } catch (e) { return null; }
+  }
+  function madeGet(d, p) { var o = madeInfo(d, p); return o ? o.id : 0; }
+  function madeSet(d, p, id, kind, before) { try { if (id) localStorage.setItem(MADE_KEY + d + '|' + p, JSON.stringify({ id: id, kind: kind || 't', at: Date.now(), before: before || null })); else localStorage.removeItem(MADE_KEY + d + '|' + p); } catch (e) {} }
+  function madeAge(o) { return o && o.at ? Date.now() - o.at : Infinity; }
+  function pauseMs(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
   function redText(t) { return '<span style="color:#b91c1c">' + esc(t) + '</span>'; }
   // ui: { date(): the window's chosen day, reload(): fresh read (false if the day or group changed), list(): that day's
   // groups for p, say(html): show a message }. Returns true only when the group is made and showing.
@@ -2199,10 +2213,12 @@ var GA = (function () {
     async function check(after) {
       ui.say('Checking LightningStep...');
       if (!(await ui.reload()) || ui.date() !== d) { ui.say(redText('The day or group changed while checking. Nothing was made.')); return false; }
+      await settleMade([d, lastOpenDay(d)], p); // second review 2: a -1 left by a past-day Make is settled here too
       var list = ui.list(), mk = madeGet(d, p);
       if (mk > 0 && list.some(function (s) { return s.id === mk; })) { madeSet(d, p, 0); mk = 0; }
       // 2.10.0 review: a group made here for the last open day keeps today's marker until it shows on that day
       if (mk > 0) { var lo = lastOpenDay(d); try { var los = pickSessions(await readJson('/groupsession/listsupervisor', { datestart: lo, dateend: lo, provider_id: 0, location_id: LOC, subprogram_id: 0 }), LOC)[p] || []; if (los.some(function (s) { return s.id === mk; })) { madeSet(d, p, 0); madeSet(lo, p, 0); mk = 0; } } catch (e) {} }
+      if (mk === -1) { ui.say(redText(waitText(madeInfo(d, p) || madeInfo(lastOpenDay(d), p)))); return false; }
       if (mk) { ui.say(redText('A ' + p + ' group was made for today a short while ago ' + markerText(mk) + ', but it isn\'t showing in today\'s list. Don\'t make another one. Tell Mendy.')); return false; }
       if (list.length) { ui.say('Today\'s ' + p + ' group is already there' + (after ? ' (someone made it a moment ago)' : '') + '. Nothing new was made.'); return false; }
       return true;
@@ -2232,18 +2248,35 @@ var GA = (function () {
     ui.say(redText('LightningStep answered with group ' + id + ', but it isn\'t showing for today at Cross Hope. Don\'t click Make again. Tell Mendy.'));
     return false;
   }
-  // 2.10.0: the last open day's group, made the way LightningStep's own group page does it (recorded 24 Dec 2026 on
-  // demo patients, docs/recording-past-day-group-2026-12-24.md): the group is made for today (create, as above), then its
-  // date box saves the day: POST /groupsession/autoupdategrpsession {doc_id, fieldname datedoc, fieldval} answers
-  // {"responseText":"Success","fieldname":"datedoc",...}. Notes and attendance marked in it land on that day.
-  // Only for the last open day before today, only when that day has no group, and never for a closed day.
-  // ui: as makeGroupToday's. Returns true only when that day's list shows exactly the new group and today's doesn't.
   // 2.10.0 review: today's group ids for p, or null when they couldn't be read.
   async function todayIds(p) {
     try { var d = todayCT(); return (pickSessions(await readJson('/groupsession/listsupervisor', { datestart: d, dateend: d, provider_id: 0, location_id: LOC, subprogram_id: 0 }), LOC)[p] || []).map(function (s) { return s.id; }); } catch (e) { return null; }
   }
   // A marker of -1: a group may have been made and its number isn't known.
   function markerText(mk) { return mk > 0 ? '(LightningStep group ' + mk + ')' : '(LightningStep didn\'t answer, so its number isn\'t known)'; }
+  // Second review 2: a -1 marker is settled by a later look at today's groups. A group that wasn't there before the
+  // create is the one; nothing new 2 minutes after the create means nothing was made.
+  async function settleMade(days, p) {
+    var o = null; days.forEach(function (k) { var x = madeInfo(k, p); if (x && x.id === -1 && !o) o = x; });
+    if (!o || !o.before) return;
+    var now = await todayIds(p); if (!now) return;
+    var fresh = now.filter(function (x) { return o.before.indexOf(x) < 0; });
+    days.forEach(function (k) {
+      var x = madeInfo(k, p); if (!x || x.id !== -1) return;
+      if (fresh.length) madeSet(k, p, fresh[0], x.kind, x.before);
+      else if (madeAge(x) > 120000) madeSet(k, p, 0);
+    });
+  }
+  function waitText(o) {
+    return madeAge(o) <= 120000 ? 'LightningStep may still be making the group from a moment ago. Wait 2 minutes, then click Make again: the box looks first and won\'t make a second one.'
+      : 'A group may have been made a while ago and today\'s groups couldn\'t be checked. Click Check again. If this stays, tell Mendy.';
+  }
+  // 2.10.0: the last open day's group, made the way LightningStep's own group page does it (recorded 24 Dec 2026 on
+  // demo patients, docs/recording-past-day-group-2026-12-24.md): the group is made for today (create, as above), then its
+  // date box saves the day: POST /groupsession/autoupdategrpsession {doc_id, fieldname datedoc, fieldval} answers
+  // {"responseText":"Success","fieldname":"datedoc",...}. Notes and attendance marked in it land on that day.
+  // Only for the last open day before today, only when that day has no group, and never for a closed day.
+  // ui: as makeGroupToday's. Returns true only when that day's list shows exactly the new group.
   async function makeGroupFor(day, p, ui) {
     var today = todayCT(), last = lastOpenDay(today);
     if (ui.date() !== day) { ui.say(redText('The day changed. Nothing was made.')); return false; }
@@ -2251,9 +2284,14 @@ var GA = (function () {
     async function check(after) {
       ui.say('Checking LightningStep...');
       if (!(await ui.reload()) || ui.date() !== day) { ui.say(redText('The day or group changed while checking. Nothing was made.')); return false; }
+      await settleMade([day, today], p);
+      // second review 5: a marker Make today left is done once that group shows on today
+      var mt = madeInfo(today, p);
+      if (mt && mt.kind === 't' && mt.id > 0) { var tl = await todayIds(p); if (tl && tl.indexOf(mt.id) >= 0) madeSet(today, p, 0); }
       var list = ui.list(), mk = madeGet(day, p) || madeGet(today, p);
       // review: a group has one date, so once the marked group shows on this day both markers are done
       if (mk > 0 && list.some(function (s) { return s.id === mk; })) { madeSet(day, p, 0); madeSet(today, p, 0); mk = 0; }
+      if (mk === -1) { ui.say(redText(waitText(madeInfo(day, p) || madeInfo(today, p)))); return false; }
       if (mk) { ui.say(redText('A ' + p + ' group was made a short while ago ' + markerText(mk) + ', but it isn\'t showing on ' + dayLabel(day) + '. Don\'t make another one. Tell Mendy.')); return false; }
       if (list.length) { ui.say(dayLabel(day) + '\'s ' + p + ' group is already there' + (after ? ' (someone made it a moment ago)' : '') + '. Nothing new was made.'); return false; }
       return true;
@@ -2265,26 +2303,35 @@ var GA = (function () {
     // review 1 and 2: today's groups first, so a group made without an answer, or an old group handed back, is caught.
     var before = await todayIds(p);
     if (!before) { ui.say(redText('Couldn\'t read today\'s groups, so nothing was made. Click Check again.')); return false; }
-    madeSet(day, p, -1); madeSet(today, p, -1); // held shut from before the create, in every tab of this browser
+    madeSet(day, p, -1, 'p', before); madeSet(today, p, -1, 'p', before); // held shut from before the create, in every tab of this browser
     ui.say('Making ' + dayLabel(day) + '\'s ' + p + ' group...');
     var id, after, fresh;
     try { id = await createToday(p); }
     catch (e) {
       if (e.signedOut) { madeSet(day, p, 0); madeSet(today, p, 0); ui.say(redText(e.message || e)); return false; }
-      after = await todayIds(p); fresh = after ? after.filter(function (x) { return before.indexOf(x) < 0; }) : null;
+      // second review 1: LightningStep can still make the group after its answer is lost (a slow 504), so look twice
+      for (var k = 0; k < 2; k++) {
+        if (k) await pauseMs(3000);
+        after = await todayIds(p); fresh = after ? after.filter(function (x) { return before.indexOf(x) < 0; }) : null;
+        if (fresh && fresh.length) break;
+      }
       try { await ui.reload(); } catch (e2) {}
-      if (fresh && !fresh.length) { madeSet(day, p, 0); madeSet(today, p, 0); ui.say(redText('LightningStep didn\'t make the group (' + String(e.message || e).split('.')[0] + '). Today\'s list shows no new group, so nothing was made. You can try again.')); return false; }
-      if (fresh) { madeSet(day, p, fresh[0]); madeSet(today, p, fresh[0]); ui.say(redText('LightningStep made a ' + p + ' group on TODAY, ' + dayLabel(today) + ' (group ' + fresh[0] + '), but didn\'t answer the box. Don\'t mark anyone in it. Tell Mendy.')); return false; }
-      ui.say(redText('LightningStep didn\'t answer and today\'s groups couldn\'t be read, so a group may have been made on today. Don\'t click Make again. Tell Mendy.'));
+      if (fresh && fresh.length) { madeSet(day, p, fresh[0], 'p', before); madeSet(today, p, fresh[0], 'p', before); ui.say(redText('LightningStep made a ' + p + ' group on TODAY, ' + dayLabel(today) + ' (group ' + fresh[0] + '), but didn\'t answer the box. Don\'t mark anyone in it. Tell Mendy.')); return false; }
+      // nothing new yet: the hold (-1) stays; the next click looks again and clears it after 2 minutes with nothing new
+      ui.say(redText('LightningStep didn\'t answer (' + String(e.message || e).split('.')[0] + ')' + (fresh ? ' and no new group shows on today yet.' : ' and today\'s groups couldn\'t be read.') + ' It may still be making one. Wait 2 minutes, then click Make again: the box looks first and won\'t make a second group.'));
       return false;
     }
     if (before.indexOf(id) >= 0) {
       after = await todayIds(p); fresh = after ? after.filter(function (x) { return before.indexOf(x) < 0; }) : null;
-      if (fresh && fresh.length) { madeSet(day, p, fresh[0]); madeSet(today, p, fresh[0]); } else if (fresh) { madeSet(day, p, 0); madeSet(today, p, 0); }
+      if (fresh && fresh.length) { madeSet(day, p, fresh[0], 'p', before); madeSet(today, p, fresh[0], 'p', before); } else if (fresh) { madeSet(day, p, 0); madeSet(today, p, 0); }
       ui.say(redText('LightningStep answered with today\'s existing ' + p + ' group (group ' + id + ') instead of a new one. Nothing was moved. Tell Mendy.'));
       return false;
     }
-    madeSet(day, p, id); madeSet(today, p, id);
+    madeSet(day, p, id, 'p', before); madeSet(today, p, id, 'p', before);
+    // second review 6: only a group that is new in today's Cross Hope list for this program is moved
+    var tnow = null;
+    for (var k2 = 0; k2 < 2; k2++) { if (k2) await pauseMs(2000); tnow = await todayIds(p); if (tnow && tnow.indexOf(id) >= 0) break; }
+    if (!tnow || tnow.indexOf(id) < 0) { try { await ui.reload(); } catch (e7) {} ui.say(redText('LightningStep answered with group ' + id + ', but it isn\'t in today\'s ' + p + ' list at Cross Hope, so nothing was moved. Don\'t click Make again. Tell Mendy.')); return false; }
     // review 2: only a new, empty group is moved.
     var roster = null;
     try { var gr = await fetch('/groupsession/' + id + '/edit', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }); if (gr.ok) roster = parseSessionRoster(await gr.text()); } catch (e3) { roster = null; }
@@ -2621,7 +2668,7 @@ var CA = (function () {
       if (st.busy) return; await flush();
       // 2.5.10: Check again loads their version where a yellow box is open; it asks first, since her text there goes away.
       if (confCount() && !confirm('Check again loads the other person\'s version for: ' + Object.keys(AS.conf).map(function (k) { return AS.conf[k].what; }).join(', ') + '.\nWhat you wrote there goes away.\n\nCheck again?')) return;
-      Object.keys(AS.conf).forEach(theirs); LAST = {}; refresh(''); // 2.10.0: Check again reads the last open day fresh too
+      Object.keys(AS.conf).forEach(theirs); forgetLast(); refresh(''); // 2.10.0: Check again reads the last open day fresh too
     };
     // 2.5.10: switching day or program asks first when a yellow box is open, and starts the status fresh.
     $id('lsca-date').onchange = async function () { var el = this, v = el.value; if (st.busy || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v > A.todayCT()) { el.value = st.date; return; } await flush(); if (!leaveOk()) { el.value = st.date; return; } freshStatus(); st.date = v; st.chosenOn = A.todayCT(); st.want = {}; st.notes = {}; st.step = 1; refresh(''); };
@@ -2801,7 +2848,7 @@ var CA = (function () {
       var missed = list.filter(function (r) { var n = byClient(r.clientId); return !n || n.mark !== st.want[r.clientId]; });
       st.msg = missed.length || bad.length ? '<span style="color:#b91c1c">' + (missed.length ? 'Not saved: ' + esc(missed.map(function (r) { return r.short; }).join(', ')) + '. ' : (list.length ? 'Saved for ' + list.length + '. ' : '')) + esc(bad.join(' ')) + '</span>' : '<b style="color:#15803d">Attendance saved for all ' + list.length + '.</b> Next: the group note.';
       if (!missed.length && !bad.length) st.step = 2;
-      delete LAST[day]; // 2.10.0 review: this day changed, so the next day's check reads it fresh
+      forgetLast(day); // 2.10.0 review: this day changed, so the next day's check reads it fresh
       draw(); if (st.step === 2) { toTop(); loadNotes(); } else { showNear(); peekAbsent(); } // 2.9.1
     } catch (e2) { st.msg = '<span style="color:#b91c1c">' + esc(e2.message || e2) + '</span>'; draw(); showNear(); }
     finally { st.busy = false; }
@@ -2827,7 +2874,7 @@ var CA = (function () {
     st.busy = true;
     try {
       var ok = await A.makeGroupFor(day, p, { date: function () { return st.date; }, reload: reload, list: function () { return st.sessions[p] || []; }, say: function (h) { st.msg = h; draw(); } });
-      if (ok) { delete LAST[day]; st.msg = '<b style="color:#15803d">' + esc(A.dayLabel(day)) + '\'s ' + p + ' group is made. Mark who was here below.</b>'; }
+      if (ok) { forgetLast(day); st.msg = '<b style="color:#15803d">' + esc(A.dayLabel(day)) + '\'s ' + p + ' group is made. Mark who was here below.</b>'; }
     } catch (e) { st.msg = '<span style="color:#b91c1c">' + esc(e.message || e) + '</span>'; }
     finally { st.busy = false; draw(); }
   }
@@ -2839,7 +2886,10 @@ var CA = (function () {
   // Review fixes: one read of the census tables for both programs, notes read 3 at a time, one check per day at a
   // time (a second caller waits for the same one), a finished day kept 10 minutes and an unfinished one 2, a failed
   // check says so instead of saying nothing.
-  var LAST = {}, LASTP = {};
+  var LAST = {}, LASTP = {}, LASTG = 0;
+  // Second review 3 and 4: Check again and saves forget the day; a check that started before that can still answer
+  // whoever was waiting on it, but it no longer fills the cache.
+  function forgetLast(day) { if (day) { delete LAST[day]; delete LASTP[day]; } else { LAST = {}; LASTP = {}; } LASTG++; }
   async function readDayBoth(day) {
     var T = GA._t, body = { location_id: LOC, datechosen: day, service_id: 0, draw: 1, start: 0, length: 2000 };
     var res = await Promise.all([A.readJson('/attendance/enrolleddatatable', body), A.readJson('/attendance/attendeddatatable', body),
@@ -2892,10 +2942,11 @@ var CA = (function () {
     var c = LAST[day];
     if (!force && c && Date.now() - c.at < (c.items.length || c.error ? 120000 : 600000)) return Promise.resolve(c);
     if (LASTP[day]) return LASTP[day];
-    LASTP[day] = checkDay(day).then(function (items) { return { day: day, items: items, error: '', at: Date.now() }; },
+    var g = LASTG, pr = checkDay(day).then(function (items) { return { day: day, items: items, error: '', at: Date.now() }; },
       function (e) { return { day: day, items: [], error: String((e && e.message) || e || 'no answer'), at: Date.now() }; })
-      .then(function (out) { LAST[day] = out; delete LASTP[day]; return out; });
-    return LASTP[day];
+      .then(function (out) { if (g === LASTG) LAST[day] = out; if (LASTP[day] === pr) delete LASTP[day]; return out; });
+    LASTP[day] = pr;
+    return pr;
   }
   // Fills st.last for the day shown (in the background). Review: only the banner is redrawn, in place, so typing and
   // focus elsewhere in the box are never touched.
@@ -2911,7 +2962,9 @@ var CA = (function () {
   }
   // The warning for Make and Save attendance on today, '' when the last open day is finished.
   async function lastDayWarn() {
-    var L = null; try { L = await lastDayStatus(st.date); } catch (e) { L = null; }
+    // second review 3: never hold Save or Make more than 10 seconds for this check
+    var L = null, slow = { day: A.lastOpenDay(st.date), items: [], error: 'LightningStep was too slow to answer', at: 0 };
+    try { L = await Promise.race([lastDayStatus(st.date), new Promise(function (res) { setTimeout(function () { res(slow); }, 10000); })]); } catch (e) { L = null; }
     if (!L) return '';
     if (L.error) return 'I couldn\'t check whether ' + A.dayLabel(L.day) + ' is finished (' + L.error + ').';
     if (!L.items.length) return '';
@@ -3411,7 +3464,7 @@ var CA = (function () {
         }
         unread.forEach(function (r) { bad.push(r.short + ': couldn\'t read the note, so it wasn\'t saved. Click Check again.'); }); // 2.5.10
         if (bad.length) AS.err = bad.join(' '); else AS.lastOk = Date.now();
-        delete LAST[st.date]; // 2.10.0 review: this day's notes changed, so the next day's check reads it fresh
+        forgetLast(st.date); // 2.10.0 review: this day's notes changed, so the next day's check reads it fresh
       } while (AS.again || AS.all || Object.keys(AS.cids).length);
       if (!AS.err && !AS.timer && !confCount()) { var d = draft(); d.dirty = false; saveDraft(d); } // 2.5.10: a yellow box keeps the draft marked unsaved
     })();

@@ -316,7 +316,7 @@ def handle(route, req):
 def run(steps):
     with sync_playwright() as pw:
         _ch = os.environ.get('CHROME', '/usr/bin/google-chrome')
-        b = pw.chromium.launch(**({'executable_path': _ch} if os.path.exists(_ch) else {}), args=['--no-sandbox', '--host-resolver-rules=MAP chtc.lightningstep.com ~NOTFOUND'])
+        b = pw.chromium.launch(**({'executable_path': _ch} if os.path.exists(_ch) else {}), args=['--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP chtc.lightningstep.com ~NOTFOUND'])
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2, timezone_id='America/Chicago')
         if PIN:  # 2.10.0: the browser's today is the practice day (10:00 AM Central), and time runs on from there
             ctx.clock.install(time=TODAY + 'T10:00:00-06:00'); ctx.clock.resume(); _PIN_T0[0] = _time.time()

@@ -62,6 +62,24 @@ through end to end on demo patients, PHP and IOP, and check billing.
   (`--host-resolver-rules`); the shared leave check for Go to.
 - New practice flow `flow_safe_review` (8 cases, one per finding), both scripts: PASS locally (V). Commit e695a2c.
 
+## Second review (24 Dec, 4:30 PM) and fixes
+- Must fix, fixed: when create's answer is lost (a slow 504) LightningStep can still make the group a moment later.
+  The box looked at today's list once, right away, said "nothing was made, you can try again", and a second click
+  made a second group. Now it looks twice (3 seconds apart); if a new group shows it says so; if not, Make stays held
+  ("Wait 2 minutes, then click Make again: the box looks first and won't make a second group").
+- Should fix, fixed: a "number not known" hold never cleared (Make today shut all day). The hold now keeps today's
+  group list from just before the create; the next look settles it (a new group is the one; nothing new after 2
+  minutes clears it). One hung last-day read held Save and Make: they now wait at most 10 seconds ("LightningStep was
+  too slow to answer"), and Check again drops the hung check.
+- Nits taken: a check started before a save no longer refills the cache after it; a Make-today marker whose group
+  shows on today no longer blocks the past-day Make; a group is moved only when it's new in today's Cross Hope list for
+  that program; stale comments; the practice Chrome also gets `--no-proxy-server`.
+- Not found: saveAtt (question always matches the save, busy always released), banner typing and focus, cache key,
+  Make today after a past-day Make that worked. Holiday list JS vs the practice copy's Python: 0 mismatches 2024-2040.
+- `flow_safe_review` now has 13 cases (5 new): PASS locally (V).
+- Live: the changed paths are past-day Make and the -1 hold, which can't be clicked live today (Wednesday has its
+  groups). The live pass below (autosave, pick up, PHP, IOP, billing) ran on e695a2c; those paths didn't change.
+
 ## Final live pass on the reviewed code (commit e695a2c, 24 Dec, 4:00 to 4:12 PM ET)
 - Today, read only: TODAY + "Clinic closed: Christmas Eve", no Make button, Wednesday banner with the right counts (V).
 - Practice groups on Sunday 12/20 made with the connector (PHP 1766, IOP 1767, Connie provider), demo patients only:
