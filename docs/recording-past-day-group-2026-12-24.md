@@ -24,8 +24,8 @@ verified from the network log and the tables (connector `group_attendance_check`
 - Attendance rows land on the group's day: PHP 4383 (service and program 219, admission 1113, $750, not charged), IOP
   4384 (service and program 20, admission 1053, $500, not charged). Both sit in the Charges Queue at 0.00 hours until
   the note is signed. No charge is made.
-- People enrolled from today's census who weren't on the census that day show up as `enrolled_not_on_census` (12/20
-  PHP: clients 878 and 881, admitted after 12/20). They can't be marked and nothing bills for them.
+- People enrolled from today's census who weren't on the census that day show up as `enrolled_not_on_census` (two
+  people admitted after 12/20 on the practice day). They can't be marked and nothing bills for them.
 
 ## Cleanup
 Notes 6966 and 6967 retired with attendance unmarked; sessions 1761 and 1762 retired (form post with `eieii=1,
