@@ -37,6 +37,12 @@ def _last_open(iso):
 TODAY = os.environ.get('TODAY') or _dt.now(_Z('America/Chicago')).strftime('%Y-%m-%d')
 PIN = bool(os.environ.get('TODAY'))
 if not PIN and _closed(TODAY): TODAY = _last_open(TODAY); PIN = True
+import time as _time
+_PIN_T0 = [None]  # when the browser's clock was pinned (time.time()), so the practice copy's "now" follows it
+def now_ct():
+    if PIN and _PIN_T0[0] is not None:
+        return _dt.fromisoformat(TODAY + 'T10:00:00').replace(tzinfo=_Z('America/Chicago')) + _tdd(seconds=_time.time() - _PIN_T0[0])
+    return _dt.now(_Z('America/Chicago'))
 PREV = _last_open(TODAY)  # the last open day before the practice day (the scripts' "is the last day finished?" check)
 SID_PREV = 9002
 SID = 9001
@@ -244,7 +250,7 @@ def handle(route, req):
     m = re.match(r'^/activity/datatable/(groupnotes|groupsessions)/(\d+)$', path)
     if m and S.get('recent'):
         from datetime import timedelta as _td
-        return J({'data': [{'id': 1, 'description': 'Data updated', 'created_at': (_dt.now(_Z('America/Chicago')) - _td(minutes=2)).strftime('%Y-%m-%d %H:%M'), 'name': 'Connie Taute', 'sfname': 'Connie', 'slname': 'Taute'}]})
+        return J({'data': [{'id': 1, 'description': 'Data updated', 'created_at': (now_ct() - _td(minutes=2)).strftime('%Y-%m-%d %H:%M'), 'name': 'Connie Taute', 'sfname': 'Connie', 'slname': 'Taute'}]})
     if m: return J({'data': [{'id': 1, 'description': 'Data updated', 'created_at': TODAY + ' 09:42', 'name': S.get('other_name', 'Connie Taute'), 'sfname': 'Connie', 'slname': 'Taute'}]})
     if path == '/groupsession/autoupdategrpsession':
         if prm.get('fieldname') == 'datedoc':  # 2.10.0: the group page's date box (live answer, recorded 24 Dec 2026)
@@ -312,7 +318,7 @@ def run(steps):
         b = pw.chromium.launch(**({'executable_path': _ch} if os.path.exists(_ch) else {}), args=['--no-sandbox'])
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=2, timezone_id='America/Chicago')
         if PIN:  # 2.10.0: the browser's today is the practice day (10:00 AM Central), and time runs on from there
-            ctx.clock.install(time=TODAY + 'T10:00:00-06:00'); ctx.clock.resume()
+            ctx.clock.install(time=TODAY + 'T10:00:00-06:00'); ctx.clock.resume(); _PIN_T0[0] = _time.time()
         ctx.route('https://chtc.lightningstep.com/**', handle)
         pg = ctx.new_page()
         pg.on('dialog', lambda d: d.accept())
