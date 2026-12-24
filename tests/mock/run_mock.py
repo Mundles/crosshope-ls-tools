@@ -20,7 +20,7 @@ def _holidays(y):  # the clinic's closed days, the same list as the scripts (2.1
         l = (_date(y, mo + 1, 1) if mo < 12 else _date(y + 1, 1, 1)) - _tdd(days=1); return l - _tdd(days=(l.weekday() - dow) % 7)
     def kept(d): return d - _tdd(days=1) if d.weekday() == 5 else d + _tdd(days=1) if d.weekday() == 6 else d
     L = {kept(_date(y, 1, 1)), nth(5, 0, -1), kept(_date(y, 7, 4)), nth(9, 0, 1)}
-    tg = nth(11, 3, 4); L |= {tg, tg + _tdd(days=1)}
+    L |= {nth(11, 3, 4)}  # Thanksgiving; the day after is open (11/27/2026 had groups)
     if _date(y, 12, 25).weekday() == 5: L.add(_date(y, 12, 23))
     elif _date(y, 12, 24).weekday() < 5: L.add(_date(y, 12, 24))
     L.add(kept(_date(y, 12, 25)))

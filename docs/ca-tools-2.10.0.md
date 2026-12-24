@@ -17,7 +17,7 @@ through end to end on demo patients, PHP and IOP, and check billing.
 | | What she sees |
 |---|---|
 | A | "Showing PHP, Wednesday 12/23/2026" with a green **TODAY** or orange **PAST DAY** badge, and a red **Clinic closed: Christmas Eve** (or Sunday) badge on a closed day. Connie's Group attendance shows the weekday and badges too. |
-| B | On a closed day there is no Make button ("The clinic is closed today (Christmas Eve), so there is no group to make. Taking attendance for an earlier day? Pick that day above."). Make itself refuses a closed day in both boxes. Same list as Tamara's Morning check (Office Tools 0.6.3 `mcHolidays`) and Abigail's dashboard. |
+| B | On a closed day (not the day after Thanksgiving: it's open) there is no Make button ("The clinic is closed today (Christmas Eve), so there is no group to make. Taking attendance for an earlier day? Pick that day above."). Make itself refuses a closed day in both boxes. Same list as Tamara's Morning check (Office Tools 0.6.3 `mcHolidays`) and Abigail's dashboard. |
 | C | A yellow banner when the last open day before the day shown isn't finished, for both programs: no group, two groups, people on the census not marked, Present notes with no text. Demo patients never count. "Go to Wednesday 12/23/2026" button. Make (today) and Save attendance (today) ask with "WAIT: Wednesday 12/23/2026 isn't finished (...)" first; Save also warns on a closed day. |
 | D | On the last open day, if it has no group: **Make Wednesday 12/23/2026's PHP group**. Same two calls as LightningStep's own group page (create, then the page's date box). A refused date move says the group is still on today, not to mark anyone, and to tell Mendy; Make stays shut for both days in that browser. Older days still say "Ask Mendy for this day". |
 | E | Someone on a past day's group list who wasn't on that day's census, unmarked and with no note: "Not on the PHP census that day, so there is nothing to mark." (was "Ask Mendy"). Marked or with a note: still "Ask Mendy". |
@@ -87,9 +87,10 @@ through end to end on demo patients, PHP and IOP, and check billing.
   followed within a minute by every LightningStep tab in the main Chrome dropping to the sign-in page. Likely (U):
   LightningStep's idle timer shares a "last active" time between tabs. Signed back in with `sign_in_chrome`
   (lightningstep, main), JOB OK.
-- **The holiday list counts the day after Thanksgiving as closed, but 11/27/2026 had real groups** (sessions 1612,
-  1613, V). Make would be refused on that day next year. Mendy to decide whether the list is right (it also drives
-  Tamara's Morning check and Abigail's dashboard). 11/25/2026 (Wednesday before Thanksgiving) has no Cross Hope group.
+- **The day after Thanksgiving is open.** The first list counted it closed, but 11/27/2026 had real groups (sessions
+  1612, 1613, V). Mendy (24 Dec): yes, 11/27 had groups. Taken off the list in both scripts and the practice copy
+  (commit after e695a2c). Tamara's Morning check (Office Tools 0.6.3 `mcHolidays`) and Abigail's dashboard still
+  have it and need the same change.
 - A person whose group note was marked Entered in Error while the day's attendance stayed shows as "not marked" in
   the banner (the group page's own mark goes back to 0). That is a real gap to fix, so it's flagged on purpose.
 - `ls_session_write` path mode reads a save that redirects to the form's `origin` (`/auth/login`) as "signed out";

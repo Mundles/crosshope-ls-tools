@@ -1848,15 +1848,16 @@ var GA = (function () {
   var usDate = function (iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[2] + '/' + m[3] + '/' + m[1] : String(iso || ''); };
   // 2.10.0 (Mendy, 24 Dec 2026, after Wednesday's attendance went on Christmas Eve's date): the clinic's closed days,
   // the same list as Tamara's Morning check (Office Tools 0.6.3, mcHolidays) and Abigail's dashboard: New Year's Day,
-  // Memorial Day, July 4, Labor Day, Thanksgiving and the day after, Christmas Eve (weekdays only) and Christmas. A
+  // Memorial Day, July 4, Labor Day, Thanksgiving, Christmas Eve (weekdays only) and Christmas. A
   // Saturday holiday is kept the Friday before, a Sunday one the Monday after. Christmas on a Saturday is kept Friday
-  // the 24th and Christmas Eve moves to Thursday the 23rd (Mendy, 17 Dec 2026).
+  // the 24th and Christmas Eve moves to Thursday the 23rd (Mendy, 17 Dec 2026). The day after Thanksgiving is open:
+  // 11/27/2026 had both groups (Mendy, 24 Dec 2026), so it isn't on this list.
   function holidaysOf(y) {
     var nth = function (mo, dow, n) { if (n > 0) { var f = new Date(Date.UTC(y, mo, 1)); return new Date(Date.UTC(y, mo, 1 + (dow - f.getUTCDay() + 7) % 7 + 7 * (n - 1))); } var l = new Date(Date.UTC(y, mo + 1, 0)); return new Date(Date.UTC(y, mo, l.getUTCDate() - (l.getUTCDay() - dow + 7) % 7)); };
     var kept = function (d) { var w = d.getUTCDay(); if (w === 6) d.setUTCDate(d.getUTCDate() - 1); if (w === 0) d.setUTCDate(d.getUTCDate() + 1); return d; };
     var iso = function (d) { return d.toISOString().slice(0, 10); };
     var L = {}; L[iso(kept(new Date(Date.UTC(y, 0, 1))))] = 'New Year\'s Day'; L[iso(nth(4, 1, -1))] = 'Memorial Day'; L[iso(kept(new Date(Date.UTC(y, 6, 4))))] = 'Independence Day'; L[iso(nth(8, 1, 1))] = 'Labor Day';
-    var tg = nth(10, 4, 4); L[iso(tg)] = 'Thanksgiving'; L[iso(new Date(tg.getTime() + 864e5))] = 'the day after Thanksgiving';
+    L[iso(nth(10, 4, 4))] = 'Thanksgiving';
     var ce = new Date(Date.UTC(y, 11, 24)); if (new Date(Date.UTC(y, 11, 25)).getUTCDay() === 6) L[iso(new Date(Date.UTC(y, 11, 23)))] = 'Christmas Eve'; else if (ce.getUTCDay() > 0 && ce.getUTCDay() < 6) L[iso(ce)] = 'Christmas Eve';
     L[iso(kept(new Date(Date.UTC(y, 11, 25))))] = 'Christmas';
     return L;
