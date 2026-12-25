@@ -25,7 +25,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install playwright && python -m playwright install --with-deps chromium
+      # The practice copy uses the runner's own Google Chrome (/usr/bin/google-chrome) when it's there, so Playwright's
+      # Chromium download (once 11 minutes on one batch, 24 Dec) is only fetched when that Chrome is missing.
+      - run: pip install playwright && { [ -x /usr/bin/google-chrome ] && google-chrome --version || python -m playwright install --with-deps chromium; }
       - name: C.A. Tools is built from LS Forms (tools/build-ca.py)
         run: cp ca/ca-tools.user.js /tmp/ca.js && python3 tools/build-ca.py && cmp ca/ca-tools.user.js /tmp/ca.js
       - run: bash tests/mock/run_all.sh
