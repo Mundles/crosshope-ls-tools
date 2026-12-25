@@ -4,9 +4,22 @@ on:
     paths: ["**.user.js", "tests/mock/**", "tools/build-ca.py", ".github/workflows/mock-tests.yml"]
   workflow_dispatch:
 jobs:
+  # 24 Dec 2026: the practice flows run in 6 batches side by side (about 12 minutes instead of 57). Each flow runs in
+  # its own fresh browser with its own made-up data, so splitting them doesn't change what any flow sees.
   mock:
+    name: mock (batch ${{ matrix.batch }} of 6)
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # shard = 0-based for run_all.sh; batch = the number shown on GitHub
+          - { shard: 0, batch: 1 }
+          - { shard: 1, batch: 2 }
+          - { shard: 2, batch: 3 }
+          - { shard: 3, batch: 4 }
+          - { shard: 4, batch: 5 }
+          - { shard: 5, batch: 6 }
     runs-on: ubuntu-latest
-    timeout-minutes: 180 # 94 practice flows take about 2 hours (they were all cut off at 15 minutes since early December)
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,3 +29,15 @@ jobs:
       - name: C.A. Tools is built from LS Forms (tools/build-ca.py)
         run: cp ca/ca-tools.user.js /tmp/ca.js && python3 tools/build-ca.py && cmp ca/ca-tools.user.js /tmp/ca.js
       - run: bash tests/mock/run_all.sh
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: 6
+  all-batches:
+    name: all batches passed
+    needs: mock
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          if [ "${{ needs.mock.result }}" != "success" ]; then echo "A batch failed (${{ needs.mock.result }}): open the red batch for the flow."; exit 1; fi
+          echo "ALL 6 BATCHES PASSED"

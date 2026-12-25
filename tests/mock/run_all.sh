@@ -1,8 +1,12 @@
 #!/bin/bash
 # Practice copy of LightningStep (made-up people only, no network): runs the real userscripts through the C.A. and
 # Review & sign flows and checks the result. Needs Python Playwright and Chrome (or Playwright's Chromium).
-cd "$(dirname "$0")"; FAILED=""
-run() { echo "=== $*"; env "$@" > /tmp/lsmock.out 2>&1; local rc=$?; grep -E "VERIFY|page errors|Traceback|Error" /tmp/lsmock.out | head -5; [ $rc -eq 0 ] || FAILED="$FAILED [$*]"; }
+# Batches (24 Dec 2026): SHARD=i SHARDS=n runs every n-th flow starting at flow i (0-based), so n machines together run
+# every flow once. GitHub runs 6 batches side by side (.github/workflows/mock-tests.yml). Locally, leave both unset to
+# run them all.
+cd "$(dirname "$0")"; FAILED=""; SHARD=${SHARD:-0}; SHARDS=${SHARDS:-1}; N=0; RAN=0
+run() { local i=$N; N=$((N+1)); [ $((i % SHARDS)) -eq "$SHARD" ] || return 0; RAN=$((RAN+1))
+  echo "=== $*"; env "$@" > /tmp/lsmock.out 2>&1; local rc=$?; grep -E "VERIFY|page errors|Traceback|Error" /tmp/lsmock.out | head -5; [ $rc -eq 0 ] || FAILED="$FAILED [$*]"; }
 run python3 run_mock.py flow_switch
 run python3 run_mock.py flow_reason
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_reason
@@ -106,4 +110,5 @@ run TODAY=2026-12-22 PROG=PHP python3 run_mock.py flow_safe_lastday
 run TODAY=2026-12-22 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_safe_lastday
 run TODAY=2026-12-22 PROG=PHP python3 run_mock.py flow_safe_review
 run TODAY=2026-12-22 PROG=PHP SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_safe_review
-if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED"; else echo "FAILED:$FAILED"; exit 1; fi
+WHICH=$([ "$SHARDS" -gt 1 ] && echo " (batch $((SHARD+1)) of $SHARDS: $RAN of $N flows)" || echo " ($RAN flows)")
+if [ -z "$FAILED" ]; then echo "ALL MOCK FLOWS PASSED$WHICH"; else echo "FAILED$WHICH:$FAILED"; exit 1; fi
