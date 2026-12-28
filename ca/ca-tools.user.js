@@ -210,8 +210,9 @@ var GA = (function () {
       try {
         var c = await readJson('/home/census', { draw: 1, start: 0, length: 2000, 'programfilter[]': 0 });
         var ids = {};
-        (c.data || []).forEach(function (r) { if (/cross\s*hope/i.test(String(r.location || ''))) ids[attNameKey(r.lnamefname)] = { clientId: Number(r.client_id), inquiryId: Number(r.inquiry_id) }; });
-        rows.forEach(function (r) { if (!r.clientId && ids[r.key]) { r.clientId = ids[r.key].clientId; r.inquiryId = ids[r.key].inquiryId; } });
+        // 2.11.0 (review): a name two people share on the census is never matched (the wrong person could be marked), as in Morning check 0.6.2.
+        (c.data || []).forEach(function (r) { if (/cross\s*hope/i.test(String(r.location || ''))) { var k = attNameKey(r.lnamefname), v = { clientId: Number(r.client_id), inquiryId: Number(r.inquiry_id) }; ids[k] = ids[k] && ids[k].clientId !== v.clientId ? { dup: true } : v; } });
+        rows.forEach(function (r) { var x = ids[r.key]; if (!r.clientId && x && !x.dup) { r.clientId = x.clientId; r.inquiryId = x.inquiryId; } });
       } catch (e) {}
     }
     return { sessions: sessions, rows: rows };
@@ -391,6 +392,9 @@ var GA = (function () {
     } catch (e) { return null; }
   }
   function madeGet(d, p) { var o = madeInfo(d, p); return o ? o.id : 0; }
+  // 2.11.0 (review): a group made here for the last open day that still shows on today (its date hasn't moved yet), or a
+  // Make whose group number isn't known. ids: today's group ids for p. Take attendance never marks into such a group.
+  function madeWaiting(p, ids) { var o = madeInfo(todayCT(), p); return !!o && (o.id === -1 || (o.kind === 'p' && (ids || []).indexOf(o.id) > -1)); }
   function madeSet(d, p, id, kind, before) { try { if (id) localStorage.setItem(MADE_KEY + d + '|' + p, JSON.stringify({ id: id, kind: kind || 't', at: Date.now(), before: before || null })); else localStorage.removeItem(MADE_KEY + d + '|' + p); } catch (e) {} }
   function madeAge(o) { return o && o.at ? Date.now() - o.at : Infinity; }
   function pauseMs(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
@@ -593,7 +597,7 @@ var GA = (function () {
     refresh('');
   }
 
-  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, createToday: createToday, makeGroupToday: makeGroupToday, makeGroupFor: makeGroupFor, holidayName: holidayName, closedWhy: closedWhy, lastOpenDay: lastOpenDay, dayLabel: dayLabel, weekdayName: weekdayName, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
+  return { open: open, busy: function () { return !!state.running; }, api: { load: load, send: send, readJson: readJson, createToday: createToday, makeGroupToday: makeGroupToday, makeGroupFor: makeGroupFor, madeWaiting: madeWaiting, holidayName: holidayName, closedWhy: closedWhy, lastOpenDay: lastOpenDay, dayLabel: dayLabel, weekdayName: weekdayName, todayCT: todayCT, admissionStartedAfter: admissionStartedAfter, usDate: usDate, t12: t12, esc: esc, ATT_MARK: ATT_MARK, ATT_PROGRAMS: ATT_PROGRAMS, attStrip: attStrip }, _t: { attNameKey: attNameKey, attShort: attShort, parseEnrolledRows: parseEnrolledRows, parseAttendedRows: parseAttendedRows, pickSessions: pickSessions, parseSessionRoster: parseSessionRoster, joinAttendance: joinAttendance } };
 })();
 
 // ---------- for C.A. (2.5.0, 8 Dec 2026) ----------
@@ -1858,15 +1862,26 @@ var CA = (function () {
   //     reason is in LightningStep before the notes are written (Tamara's report and Morning check read it there).
   //   - Someone who comes late: open it again, tap Here, Save. The absence line comes off their note.
   // Picks not saved yet stay in this tab for the day (sessionStorage), so a page change doesn't lose them.
-  var TA = { day: '', rows: { PHP: [], IOP: [] }, sessions: { PHP: [], IOP: [] }, want: { PHP: {}, IOP: {} }, reasons: { PHP: {}, IOP: {} }, other: {}, seen: {}, signed: {}, reading: false, busy: false, gen: 0, msg: '', uid: '', saved: false, opening: false };
+  // Review fixes (2.11.0, before release): each pick keeps what LightningStep said when she made it (TA.base: the mark and
+  // the note's text). When a read shows someone else changed either since, her pick is dropped and theirs is shown (the
+  // 2.9.1 rule: someone else's later change wins). Someone on both the PHP and IOP census that day (moving) is never
+  // marked here. A note that turns out signed is never marked over.
+  var TA = { day: '', rows: { PHP: [], IOP: [] }, sessions: { PHP: [], IOP: [] }, want: { PHP: {}, IOP: {} }, reasons: { PHP: {}, IOP: {} }, base: { PHP: {}, IOP: {} }, both: {}, other: {}, seen: {}, signed: {}, reading: false, busy: false, gen: 0, msg: '', uid: '', saved: false, opening: false };
   var TA_COLOR = '#047857', TA_P = ['PHP', 'IOP'];
   function taRed(t) { return '<span style="color:#b91c1c">' + esc(t) + '</span>'; }
   function taKey() { return 'lsca-ta-picks|' + TA.uid + '|' + TA.day; }
-  function taKeep() { try { sessionStorage.setItem(taKey(), JSON.stringify({ want: TA.want, reasons: TA.reasons })); } catch (e) {} }
-  function taKept() { try { return JSON.parse(sessionStorage.getItem(taKey()) || 'null'); } catch (e) { return null; } }
+  function taKeep() { if (!TA.uid) return; try { sessionStorage.setItem(taKey(), JSON.stringify({ want: TA.want, reasons: TA.reasons, base: TA.base })); } catch (e) {} } // no login read: nothing kept
+  function taKept() { if (!TA.uid) return null; try { return JSON.parse(sessionStorage.getItem(taKey()) || 'null'); } catch (e) { return null; } }
+  function taBoth(p, r) { return !!TA.both[p + '|' + r.clientId]; }
   function taPeople(p) { return (TA.rows[p] || []).filter(function (r) { return !r.notOnCensus && r.clientId; }); }
-  function taCensus(p) { return (TA.rows[p] || []).filter(function (r) { return !r.notOnCensus; }).length; }
-  function taSess(p) { var s = TA.sessions[p] || []; return s.length === 1 ? s[0] : null; }
+  function taOpenRows(p) { return taPeople(p).filter(function (r) { return !taBoth(p, r); }); } // the rows she can mark
+  function taRow(p, cid) { return taPeople(p).filter(function (r) { return r.clientId === cid; })[0]; }
+  function taCensus(p) { return (TA.rows[p] || []).filter(function (r) { return !r.notOnCensus && !/^demo\|/.test(r.key || ''); }).length; } // demo patients alone never need a group
+  function taWaiting(p) { var s = TA.sessions[p] || []; return A.madeWaiting(p, s.map(function (x) { return x.id; })); }
+  function taSess(p) { var s = TA.sessions[p] || []; return s.length === 1 && !taWaiting(p) ? s[0] : null; }
+  // What LightningStep said when she first picked for this person (kept with the pick).
+  function taPin(p, cid) { var r = taRow(p, cid); if (!r || own(TA.base[p], cid)) return; var t = taSeen(r); TA.base[p][cid] = { mark: r.mark || 0, note: typeof t === 'string' ? strip(t) : null }; }
+  function taDrop(p, cid) { delete TA.want[p][cid]; delete TA.reasons[p][cid]; delete TA.base[p][cid]; delete TA.other[p + '|' + cid]; }
   function taWant(p, r) { return TA.want[p][r.clientId] || r.mark || 0; }
   // What the person's note says now: text, '' blank, null couldn't be read, undefined not read (yet).
   function taSeen(r) { return r.noteId && own(TA.seen, r.noteId) ? TA.seen[r.noteId] : undefined; }
@@ -1887,10 +1902,10 @@ var CA = (function () {
     TA_P.forEach(function (p) {
       var x = out[p] = { marks: [], reasons: [] };
       if (!taSess(p)) return;
-      taPeople(p).forEach(function (r) {
+      taOpenRows(p).forEach(function (r) {
         var w = TA.want[p][r.clientId];
         if (w && w !== r.mark) { x.marks.push(r); return; }
-        if ((r.mark === 2 || r.mark === 3) && r.noteId && own(TA.reasons[p], r.clientId) && !TA.signed[r.noteId] && taSeen(r) !== undefined) {
+        if ((r.mark === 2 || r.mark === 3) && r.noteId && own(TA.reasons[p], r.clientId) && !TA.signed[r.noteId] && typeof taSeen(r) === 'string') {
           var now = taNoteReason(r), pick = taReason(p, r), t = taSeen(r);
           if (pick !== now || !(typeof t === 'string' && isAbs(t))) x.reasons.push(r);
         }
@@ -1917,7 +1932,7 @@ var CA = (function () {
   }
   function taHead() {
     var day = TA.day, why = A.closedWhy(day);
-    var h = '<div style="margin-top:8px;font-size:16px">Showing <b>' + esc(A.dayLabel(day)) + '</b> <span style="display:inline-block;margin-left:6px;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:700;background:#dcfce7;color:#166534;border:2px solid #16a34a">TODAY</span>' +
+    var h = '<div style="margin-top:8px;font-size:16px">Showing <b>' + esc(A.dayLabel(day)) + '</b> ' + (day === A.todayCT() ? '<span style="display:inline-block;margin-left:6px;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:700;background:#dcfce7;color:#166534;border:2px solid #16a34a">TODAY</span>' : '<span style="color:#b91c1c;font-weight:700">It\'s a new day now. Close this box and open it again.</span>') +
       (why ? ' <span style="display:inline-block;margin-left:6px;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:700;background:#fee2e2;color:#991b1b;border:2px solid #dc2626">Clinic closed: ' + esc(why) + '</span>' : '') + '</div>';
     if (TA.msg) h += '<div id="lsca-ta-msg" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + TA.msg + '</div>';
     var missing = TA_P.filter(function (p) { return !(TA.sessions[p] || []).length && taCensus(p); });
@@ -1940,7 +1955,8 @@ var CA = (function () {
     var inner;
     if (saved && TA.signed[r.noteId]) inner = 'Signed. ' + (taNoteReason(r) ? 'Reason on it: ' + esc(taNoteReason(r)) : 'No reason on it');
     else {
-      var reading = saved && seen === undefined && TA.reading;
+      var reading = saved && seen === undefined && TA.reading, unread = saved && seen === null;
+      if (unread) return '<tr><td colspan="4" style="padding:0 4px 8px 18px"><span style="font-size:14px;color:#b45309">Couldn\'t read the absence note, so the reason can\'t be changed here. Click Check again.</span></td></tr>';
       inner = 'Reason <select data-ta-reason="' + k + '"' + (reading ? ' disabled title="Reading the note..."' : '') + ' style="font-size:14px"><option value="">Not known yet</option>' +
         list.map(function (o) { return '<option' + (o === cur ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') +
         '<option value="*"' + (typing ? ' selected' : '') + '>Other (type it)</option></select>' +
@@ -1956,18 +1972,20 @@ var CA = (function () {
     h += '</div>';
     if (!rows.length) return h + '<div style="color:#555;margin-top:6px">Nobody is on the ' + p + ' census today.</div>';
     if (s.length > 1) return h + '<div style="margin-top:8px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>There are ' + s.length + ' ' + p + ' groups today. ' + p + ' is locked.</b> Marking here would make a second note for the same patients. Tell Mendy which group stays.</div>';
+    if (s.length === 1 && taWaiting(p)) return h + '<div style="margin-top:8px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>This ' + p + ' group was made for an earlier day and is still showing on today.</b> Don\'t mark anyone in it here. Use "for C.A." for that day, or tell Mendy.</div>';
     if (!s.length) return h + '<div style="color:#555;margin-top:6px">' + (A.closedWhy(TA.day) ? 'No ' + p + ' group today.' : 'Start today\'s ' + p + ' group first (button above).') + '</div>';
     return h + '<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:15px">' + rows.map(function (r) {
       var who = esc(r.short) + (r.charged ? ' <span style="font-size:12px;background:#fee2e2;color:#991b1b;border-radius:4px;padding:0 5px">Billed</span>' : '') + (r.mark ? ' <span style="font-size:12px;color:#555">(saved: ' + esc(LBL[r.mark]) + ')</span>' : '');
       if (r.notOnCensus) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:' + (r.mark || r.noteId ? '#b91c1c">Not on the ' + p + ' census today. Ask Mendy.' : '#6b7280">Not on the ' + p + ' census today, so there is nothing to mark.') + '</td></tr>';
       if (!r.clientId) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:#b45309">Not on this group\'s list. Ask Mendy.</td></tr>';
+      if (taBoth(p, r)) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:#b45309">On the PHP and IOP census today. Ask Mendy which group, then mark them in for C.A.</td></tr>';
       return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + (!r.enrolled ? ' <span style="font-size:12px;color:#0369a1">(gets added to the group)</span>' : '') + '</td>' + taBtn(p, r, 1) + taBtn(p, r, 2) + taBtn(p, r, 3) + '</tr>' + taReasonRow(p, r);
     }).join('') + '</table>';
   }
   function taDraw() {
     var body = $id('lsca-ta-body'); if (!body) return;
     var plan = taPlan(), any = TA_P.some(function (p) { return taSess(p) && taPeople(p).length; });
-    var notPicked = 0; TA_P.forEach(function (p) { if (taSess(p)) taPeople(p).forEach(function (r) { if (!r.mark && !TA.want[p][r.clientId]) notPicked++; }); });
+    var notPicked = 0; TA_P.forEach(function (p) { if (taSess(p)) taOpenRows(p).forEach(function (r) { if (!r.mark && !TA.want[p][r.clientId]) notPicked++; }); });
     var h = taHead();
     if (any) h += '<div style="margin-top:10px"><button type="button" id="lsca-ta-all" style="padding:6px 14px;border-radius:6px;border:0;background:#15803d;color:#fff;font-weight:700;cursor:pointer">Everyone here (PHP and IOP)</button> <span style="font-size:14px;color:#555">then tap Absent for anyone who isn\'t.</span></div>';
     h += taSection('PHP') + taSection('IOP');
@@ -1981,20 +1999,22 @@ var CA = (function () {
     taWire();
   }
   function taWire() {
-    var al = $id('lsca-ta-all'); if (al) al.onclick = function () { if (TA.busy) return; TA_P.forEach(function (p) { if (taSess(p)) taPeople(p).forEach(function (r) { if (!r.mark && !TA.want[p][r.clientId]) TA.want[p][r.clientId] = 1; }); }); taKeep(); taDraw(); };
+    var al = $id('lsca-ta-all'); if (al) al.onclick = function () { if (TA.busy) return; TA_P.forEach(function (p) { if (taSess(p)) taOpenRows(p).forEach(function (r) { if (!r.mark && !TA.want[p][r.clientId]) { taPin(p, r.clientId); TA.want[p][r.clientId] = 1; } }); }); taKeep(); taDraw(); };
     [].forEach.call(document.querySelectorAll('#lsca-ta button[data-ta]'), function (b) { b.onclick = function () {
-      if (TA.busy) return; var x = b.getAttribute('data-ta').split('|'), p = x[0], c = Number(x[1]), t = Number(x[2]);
-      TA.want[p][c] = t; taFit(p, c, t); taKeep(); taDraw();
+      if (TA.busy) return; var x = b.getAttribute('data-ta').split('|'), p = x[0], c = Number(x[1]), t = Number(x[2]), r = taRow(p, c);
+      taPin(p, c); TA.want[p][c] = t; taFit(p, c, t);
+      if (r && t === (r.mark || 0) && !own(TA.reasons[p], c)) taDrop(p, c); // back to what is saved: nothing to keep
+      taKeep(); taDraw();
     }; });
     [].forEach.call(document.querySelectorAll('#lsca-ta [data-ta-reason]'), function (sel) { sel.onchange = function () {
       var k = sel.getAttribute('data-ta-reason'), x = k.split('|'), p = x[0], c = Number(x[1]);
       if (TA.busy) { taDraw(); return; }
       if (sel.value === '*') { TA.other[k] = true; taDraw(); var i = document.querySelector('#lsca-ta [data-ta-other="' + k + '"]'); if (i) i.focus(); return; }
-      TA.other[k] = false; TA.reasons[p][c] = cleanReason(sel.value); taKeep(); taDraw();
+      TA.other[k] = false; taPin(p, c); TA.reasons[p][c] = cleanReason(sel.value); taKeep(); taDraw();
     }; });
     [].forEach.call(document.querySelectorAll('#lsca-ta [data-ta-other]'), function (i) { i.onchange = function () {
       var k = i.getAttribute('data-ta-other'), x = k.split('|'); if (TA.busy) return;
-      TA.reasons[x[0]][Number(x[1])] = cleanReason(i.value); taKeep(); taDraw();
+      taPin(x[0], Number(x[1])); TA.reasons[x[0]][Number(x[1])] = cleanReason(i.value); taKeep(); taDraw();
     }; });
     var sb = $id('lsca-ta-start'); if (sb) sb.onclick = taStart;
     var sv = $id('lsca-ta-save'); if (sv) sv.onclick = taSave;
@@ -2012,8 +2032,21 @@ var CA = (function () {
       var r = await Promise.all([taLoad('PHP'), taLoad('IOP')]);
       if (gen !== TA.gen || !$id('lsca-ta')) return false;
       TA.rows = { PHP: r[0].rows, IOP: r[1].rows }; TA.sessions = { PHP: r[0].sessions, IOP: r[1].sessions };
-      // A kept pick LightningStep already has is done.
-      TA_P.forEach(function (p) { taPeople(p).forEach(function (x) { if (TA.want[p][x.clientId] === x.mark) delete TA.want[p][x.clientId]; }); });
+      // Someone on both lists today (moving between PHP and IOP): never marked here (review).
+      TA.both = {};
+      var inP = {}; taPeople('PHP').forEach(function (x) { inP[x.clientId] = 1; inP[x.key] = 1; });
+      taPeople('IOP').forEach(function (x) { if (inP[x.clientId] || inP[x.key]) { TA.both['IOP|' + x.clientId] = 1; taPeople('PHP').forEach(function (y) { if (y.clientId === x.clientId || y.key === x.key) TA.both['PHP|' + y.clientId] = 1; }); } });
+      // A pick whose person someone else re-marked since she picked is dropped (theirs wins), and so is a pick for
+      // someone no longer on the list or now on both lists. A kept pick LightningStep already has is done.
+      var gone = [];
+      var pickKeys = function (p) { var k = {}; [TA.want[p], TA.reasons[p], TA.base[p]].forEach(function (o) { Object.keys(o || {}).forEach(function (c) { k[c] = 1; }); }); return Object.keys(k).map(Number); };
+      TA_P.forEach(function (p) { pickKeys(p).forEach(function (c) {
+        var x = taRow(p, c), b = TA.base[p][c];
+        if (!x || taBoth(p, x)) { taDrop(p, c); return; }
+        if (b && b.mark !== (x.mark || 0)) { taDrop(p, c); gone.push(x.short); return; }
+        if (TA.want[p][c] === x.mark) delete TA.want[p][c];
+        if (!TA.want[p][c] && !own(TA.reasons[p], c)) delete TA.base[p][c];
+      }); });
       taKeep();
       // The notes of people saved absent, so their reason shows (and Save knows what each note said).
       var ids = []; TA.seen = {}; TA.signed = {};
@@ -2023,10 +2056,14 @@ var CA = (function () {
         var got = await readNotesFew(ids);
         if (gen !== TA.gen) return false;
         ids.forEach(function (id) { var n = got[id]; TA.seen[id] = n ? n.data : null; TA.signed[id] = !!(n && n.signed); });
+        // A pick on a note someone else changed since she picked is dropped too (theirs is shown).
+        TA_P.forEach(function (p) { pickKeys(p).forEach(function (c) { var x = taRow(p, c), b = TA.base[p][c]; if (!x || !b || b.note === null) return; var t = taSeen(x); if (typeof t === 'string' && strip(t) !== b.note) { taDrop(p, c); gone.push(x.short); } }); });
         // A kept reason the note already says is done too.
         TA_P.forEach(function (p) { taPeople(p).forEach(function (x) { if ((x.mark === 2 || x.mark === 3) && !TA.want[p][x.clientId] && own(TA.reasons[p], x.clientId) && typeof taSeen(x) === 'string' && isAbs(taSeen(x)) && taReason(p, x) === taNoteReason(x)) delete TA.reasons[p][x.clientId]; }); });
-        taKeep(); TA.reading = false; taDraw();
+        taKeep(); TA.reading = false;
       }
+      if (gone.length) TA.msg = (TA.msg ? TA.msg + '<div style="margin-top:4px">' : '<div>') + '<span style="color:#b45309">Changed by someone else since you picked: ' + esc(gone.join(', ').replace(/\.$/, '')) + '. Their version is shown. Pick again if yours is still right.</span></div>';
+      taDraw();
       return true;
     } catch (e) { if (gen === TA.gen) { TA.reading = false; body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message || e) + ' Make sure you are signed in, then click Check again.</div>'; } return false; }
   }
@@ -2049,7 +2086,7 @@ var CA = (function () {
         var ok = await A.makeGroupToday(p, { ask: false, date: function () { return TA.day; },
           reload: async function () { var g = ++TA.gen, x = await taLoad(p); if (g !== TA.gen) return false; TA.rows[p] = x.rows; TA.sessions[p] = x.sessions; return true; },
           list: function () { return TA.sessions[p] || []; }, say: function (h) { TA.msg = h; taDraw(); } });
-        if (!ok) break; // its message says why; the next group isn't tried
+        if (!ok) { if ((TA.sessions[p] || []).length === 1) continue; break; } // already there: on to the next; anything else: its message says why
         made.push(p);
       }
     } catch (e) { TA.msg = taRed(e.message || e); }
@@ -2103,6 +2140,7 @@ var CA = (function () {
     if (TA.busy) return;
     var day = TA.day;
     if (day !== A.todayCT()) { TA.msg = taRed('It\'s a new day now. Close this box and open it again.'); taDraw(); return; }
+    if (TA.reading) { TA.msg = 'Still reading the absence notes. Try again in a moment.'; taDraw(); return; }
     if (!taPlan().count) return;
     var shut = A.closedWhy(day), warn = '';
     TA.busy = true; TA.msg = 'Checking ' + esc(A.dayLabel(A.lastOpenDay(day))) + ' first...'; taDraw();
@@ -2129,13 +2167,20 @@ var CA = (function () {
         if (lf.sessions.length !== 1 || lf.sessions[0].id !== pin.id) { bad.push(p + ': today\'s ' + p + ' group changed meanwhile. Nothing was saved for ' + p + '. Click Check again.'); continue; }
         (lf.rows || []).forEach(function (y) { if (y.clientId) lm[y.clientId] = { mark: y.mark || 0, noteId: y.noteId || 0 }; });
         var stale = function (r) { var n = lm[r.clientId]; return !n || n.mark !== (r.mark || 0) || (r.noteId && n.noteId !== r.noteId); };
-        var marks = x.marks.filter(function (r) { if (!stale(r)) return true; bad.push(p + ': ' + r.short + ' was marked by someone else meanwhile (now ' + (LBL[(lm[r.clientId] || {}).mark] || 'not marked') + '). Not touched.'); return false; });
-        var reasons = x.reasons.filter(function (r) { if (!stale(r)) return true; bad.push(p + ': ' + r.short + ' was changed by someone else meanwhile. Not touched.'); return false; });
+        // Someone else changed them meanwhile: left alone, and her pick goes (theirs shows after the save).
+        var marks = x.marks.filter(function (r) { if (!stale(r)) return true; taDrop(p, r.clientId); bad.push(p + ': ' + r.short + ' was marked by someone else meanwhile (now ' + (LBL[(lm[r.clientId] || {}).mark] || 'not marked') + '). Not touched.'); return false; });
+        var reasons = x.reasons.filter(function (r) { if (!stale(r)) return true; taDrop(p, r.clientId); bad.push(p + ': ' + r.short + ' was changed by someone else meanwhile. Not touched.'); return false; });
         var want = {}, why = {}, before = {}, seen = {};
-        marks.concat(reasons).forEach(function (r) { want[r.clientId] = TA.want[p][r.clientId] || r.mark; why[r.clientId] = taReason(p, r); before[r.clientId] = r.mark || 0; seen[r.clientId] = taSeen(r); });
+        marks.concat(reasons).forEach(function (r) { var b0 = TA.base[p][r.clientId]; want[r.clientId] = TA.want[p][r.clientId] || r.mark; why[r.clientId] = taReason(p, r); before[r.clientId] = r.mark || 0; seen[r.clientId] = b0 && b0.note !== null ? b0.note : taSeen(r); });
         var ok = {};
         for (var i = 0; i < marks.length; i++) {
           TA.msg = 'Saving ' + p + ': ' + (i + 1) + ' of ' + marks.length + '...'; taDraw();
+          // Review: a signed note is never marked over (a late arrival on a signed absence note would bill a day whose note says absent).
+          if (marks[i].noteId) {
+            var nn = null; try { nn = await readNote(marks[i].noteId); } catch (e0) { nn = null; }
+            if (!nn) { bad.push(p + ': couldn\'t read ' + marks[i].short + '\'s note, so the mark wasn\'t changed. Click Check again.'); continue; }
+            if (nn.signed && !nn.eie) { taDrop(p, marks[i].clientId); bad.push(p + ': ' + marks[i].short + '\'s note is signed, so the mark wasn\'t changed. Ask Mendy.'); continue; }
+          }
           var e = await markOne(marks[i], want[marks[i].clientId], pin, day, p);
           if (e) bad.push(p + ': ' + e); else ok[marks[i].clientId] = true;
         }
@@ -2144,8 +2189,8 @@ var CA = (function () {
         var todo = marks.filter(function (r) { return ok[r.clientId]; }).concat(reasons);
         for (var j = 0; j < todo.length; j++) {
           var cid = todo[j].clientId, t = want[cid], r = taPeople(p).filter(function (y) { return y.clientId === cid; })[0];
-          if (!r || r.mark !== t) { bad.push(p + ': ' + todo[j].short + ' isn\'t showing as ' + LBL[t] + ' in LightningStep. Click Check again.'); continue; }
-          delete TA.want[p][cid];
+          if (!r || r.mark !== t) { taDrop(p, cid); bad.push(p + ': ' + todo[j].short + ' isn\'t showing as ' + LBL[t] + ' in LightningStep. Click Check again.'); continue; }
+          delete TA.want[p][cid]; if (TA.base[p][cid]) TA.base[p][cid] = { mark: t, note: null }; // the mark is in: a reason left to put on now starts from it
           if (!r.noteId) { if (t !== 1) bad.push(p + ': ' + r.short + ' has no note yet, so the reason wasn\'t put on. Click Check again.'); continue; }
           TA.msg = 'Putting the notes right: ' + p + ', ' + esc(r.short) + '...'; taDraw();
           var e2 = '';
@@ -2153,8 +2198,9 @@ var CA = (function () {
             if (t === 1) { if (before[cid] === 2 || before[cid] === 3) e2 = await taClearAbs(r.noteId, pin.id, p); }
             else e2 = await taWriteAbs(r.noteId, t, why[cid], pin.id, p, r.noteId === todo[j].noteId ? seen[cid] : undefined);
           } catch (e3) { e2 = e3.message || String(e3); }
-          // Someone else changed the note meanwhile: theirs is kept and her pick is dropped, so the box shows theirs (as in for C.A., 2.9.1).
-          if (e2) { bad.push(p + ': ' + r.short + ': ' + e2 + '.'); if (/theirs is kept/.test(e2)) delete TA.reasons[p][cid]; } else delete TA.reasons[p][cid];
+          // A refusal that won't change on a retry (signed, someone else's wording, theirs kept) drops her pick, so the box shows
+          // what LightningStep has (as in for C.A., 2.9.1); a failed answer keeps it to try again.
+          if (e2) { bad.push(p + ': ' + r.short + ': ' + e2 + '.'); if (/signed|entered in error|another group|other program|group note on it|objectives|theirs is kept/.test(e2)) taDrop(p, cid); } else taDrop(p, cid);
         }
       }
       taKeep(); forgetLast(day);
@@ -2176,11 +2222,12 @@ var CA = (function () {
     try {
       var uid = await readUid();
       if ($id('lsca-ta') || $id('lsca')) return;
-      TA.uid = uid; TA.day = A.todayCT(); TA.want = { PHP: {}, IOP: {} }; TA.reasons = { PHP: {}, IOP: {} }; TA.other = {}; TA.seen = {}; TA.signed = {}; TA.msg = ''; TA.saved = false;
+      TA.uid = uid; TA.day = A.todayCT(); TA.want = { PHP: {}, IOP: {} }; TA.reasons = { PHP: {}, IOP: {} }; TA.base = { PHP: {}, IOP: {} }; TA.both = {}; TA.other = {}; TA.seen = {}; TA.signed = {}; TA.msg = ''; TA.saved = false;
       var k = taKept();
       if (k && k.want) TA_P.forEach(function (p) {
         Object.keys(k.want[p] || {}).forEach(function (c) { var v = Number(k.want[p][c]); if (v >= 1 && v <= 3) TA.want[p][Number(c)] = v; });
         Object.keys((k.reasons || {})[p] || {}).forEach(function (c) { TA.reasons[p][Number(c)] = cleanReason(k.reasons[p][c]); });
+        Object.keys((k.base || {})[p] || {}).forEach(function (c) { var b = k.base[p][c]; if (b && typeof b === 'object') TA.base[p][Number(c)] = { mark: Number(b.mark) || 0, note: typeof b.note === 'string' ? b.note : null }; });
       });
       taShell(); taRefresh('');
     } finally { TA.opening = false; }
@@ -2884,7 +2931,7 @@ if (document.querySelector('meta[name="csrf-token"]') && !/^\/(login|password|se
     var mid = document.getElementById('header-middle');
     if (mid) {
       b.style.cssText = 'background:#9333ea;color:#fff;border:2px solid rgba(255,255,255,.6);border-radius:22px;padding:6px 32px;margin:0 12px;font:700 20px/24px system-ui,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 0 0 3px rgba(147,51,234,.35)';
-      mid.insertBefore(b, document.getElementById('lsca-ta-btn'));
+      var tb = document.getElementById('lsca-ta-btn'); if (tb && tb.parentNode === mid) mid.insertBefore(b, tb); else mid.appendChild(b);
     } else {
       b.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;background:#9333ea;color:#fff;border:0;border-radius:28px;padding:14px 28px;font:700 20px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
       document.body.appendChild(b);

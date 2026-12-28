@@ -223,7 +223,9 @@ def handle(route, req):
         ps = lambda c: ('219' if prog_of(c) == 'PHP' else '20') if BOTH else PSVC
         if path == '/attendance/enrolleddatatable':
             return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': pn(p['cid']), 'program': "<select><option value='%s' selected>%s</option></select>" % (ps(p['cid']), prog_of(p['cid']))}
-                               for p in P if mk[p['cid']] not in (1, -1)]})
+                               for p in P if mk[p['cid']] not in (1, -1)] +
+                              # 2.11.0 review: S['both_cids'] = people also on the other program's census that day (moving)
+                              [{'census_id': p['census'] + 50, 'name': p['name'], 'programname': 'IOP. 1' if prog_of(p['cid']) == 'PHP' else 'PHP.', 'program': "<select><option value='%s' selected>%s</option></select>" % ('20' if prog_of(p['cid']) == 'PHP' else '219', 'IOP' if prog_of(p['cid']) == 'PHP' else 'PHP')} for p in P if p['cid'] in S.get('both_cids', ())]})
         return J({'data': [{'name': p['name'], 'programname': pn(p['cid']), 'totalhours': '3.00', 'unenrollbutton': "<button value='%d'>-</button>" % p['census']}
                            for p in P if mk[p['cid']] == 1]})
     if path == '/groupsession/listsupervisor':

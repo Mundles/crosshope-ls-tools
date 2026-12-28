@@ -84,7 +84,7 @@ if (document.querySelector('meta[name="csrf-token"]') && !/^\\/(login|password|s
     var mid = document.getElementById('header-middle');
     if (mid) {
       b.style.cssText = 'background:#9333ea;color:#fff;border:2px solid rgba(255,255,255,.6);border-radius:22px;padding:6px 32px;margin:0 12px;font:700 20px/24px system-ui,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 0 0 3px rgba(147,51,234,.35)';
-      mid.insertBefore(b, document.getElementById('lsca-ta-btn'));
+      var tb = document.getElementById('lsca-ta-btn'); if (tb && tb.parentNode === mid) mid.insertBefore(b, tb); else mid.appendChild(b);
     } else {
       b.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;background:#9333ea;color:#fff;border:0;border-radius:28px;padding:14px 28px;font:700 20px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
       document.body.appendChild(b);

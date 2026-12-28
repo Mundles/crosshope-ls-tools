@@ -17,6 +17,8 @@ run BOTH=1 python3 run_mock.py flow_take_attendance
 run BOTH=1 SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_take_attendance
 run BOTH=1 SCRIPTS=ls-forms.user.js,ca/ca-tools.user.js python3 run_mock.py flow_ta_safe
 run BOTH=1 TODAY=2026-12-24 SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_ta_safe
+run BOTH=1 python3 run_mock.py flow_ta_review
+run BOTH=1 SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_ta_review
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_reason_away
 run python3 run_mock.py flow_rv_cross_kind
 run SCRIPTS=ca/ca-tools.user.js python3 run_mock.py flow_rv_cross_kind
