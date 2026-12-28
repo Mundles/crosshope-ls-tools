@@ -32,7 +32,7 @@ header = f"""// ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
 // @version      {version}
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. 2.9.2: review fixes. 2.9.3: three more excused reasons for a stay away (Psychiatric or detox stay, Jail or lockup, Out of town (family visit)). 2.10.0: safeguards against the wrong day (TODAY or PAST DAY badge, a warning when the last open day isn't finished, no group on a closed day, and the last open day's group can be made here). Built from ls-forms.user.js by tools/build-ca.py.
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. 2.9.2: review fixes. 2.9.3: three more excused reasons for a stay away (Psychiatric or detox stay, Jail or lockup, Out of town (family visit)). 2.10.0: safeguards against the wrong day (TODAY or PAST DAY badge, a warning when the last open day isn't finished, no group on a closed day, and the last open day's group can be made here). 2.11.0: Take attendance: today's PHP and IOP in one list, one Start for both groups, reasons on the absence notes at once; notes later with for C.A. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -53,13 +53,29 @@ if (location.hostname !== 'chtc.lightningstep.com') return;
 
 shell = """
 // ---------- C.A. Tools shell ----------
-// Only the "for C.A." button. If Connie's full LS Forms script is also installed, it already made the
+// The "for C.A." button, and (2.11.0) Take attendance next to it. If Connie's full LS Forms script is also installed, it already made the
 // button, and this script adds nothing (one button, one duplicate-group guard per page).
 // 2.5.4: the button sits in the middle of LightningStep's dark top bar (its empty #header-middle slot), the
 // first place the C.A. looks, on every page. It is part of the bar, so it covers nothing and scrolls with it,
 // like Search. A page without that bar gets the old spot at the bottom right.
 if (document.querySelector('meta[name="csrf-token"]') && !/^\\/(login|password|session|logout)/i.test(location.pathname)) {
   setTimeout(function () {
+    // 2.11.0: Take attendance (today's PHP and IOP in one list) goes next to for C.A., on its own check, so it shows even
+    // when Connie's LS Forms already made the for C.A. button.
+    if (!document.getElementById('lsca-ta-btn')) {
+      var t = document.createElement('button');
+      t.id = 'lsca-ta-btn'; t.type = 'button'; t.textContent = 'Take attendance';
+      t.title = 'Today\\'s PHP and IOP attendance in one list. Notes later with for C.A.';
+      t.onclick = function () { CA.takeAttendance(); };
+      var mid0 = document.getElementById('header-middle');
+      if (mid0) {
+        t.style.cssText = 'background:#047857;color:#fff;border:2px solid rgba(255,255,255,.6);border-radius:22px;padding:6px 22px;margin:0 6px;font:700 18px/24px system-ui,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 0 0 3px rgba(4,120,87,.35)';
+        mid0.appendChild(t);
+      } else {
+        t.style.cssText = 'position:fixed;right:18px;bottom:84px;z-index:2147483646;background:#047857;color:#fff;border:0;border-radius:24px;padding:10px 22px;font:700 17px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
+        document.body.appendChild(t);
+      }
+    }
     if (document.getElementById('lsca-btn')) return;
     var b = document.createElement('button');
     b.id = 'lsca-btn'; b.type = 'button'; b.textContent = 'for C.A.';
@@ -68,13 +84,13 @@ if (document.querySelector('meta[name="csrf-token"]') && !/^\\/(login|password|s
     var mid = document.getElementById('header-middle');
     if (mid) {
       b.style.cssText = 'background:#9333ea;color:#fff;border:2px solid rgba(255,255,255,.6);border-radius:22px;padding:6px 32px;margin:0 12px;font:700 20px/24px system-ui,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 0 0 3px rgba(147,51,234,.35)';
-      mid.appendChild(b);
+      mid.insertBefore(b, document.getElementById('lsca-ta-btn'));
     } else {
       b.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;background:#9333ea;color:#fff;border:0;border-radius:28px;padding:14px 28px;font:700 20px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
       document.body.appendChild(b);
     }
     var st = document.createElement('style');
-    st.textContent = '@media print{#lsca,#lsca-bar,#lsca-btn,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
+    st.textContent = '@media print{#lsca,#lsca-bar,#lsca-btn,#lsca-ta,#lsca-ta-btn,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
     document.head.appendChild(st);
   }, 1200);
   try { DG.hook(); } catch (e) {}

@@ -67,6 +67,13 @@ S = {'marks': {p['cid']: 0 for p in P}, 'notes': {}, 'next_note': 7001, 'sess': 
 OBJ = {1: [(301, 'Client will use two coping skills when the urge to use comes up.'), (302, 'Client will attend one support meeting each week.')],
        2: [(311, 'Client will name three relapse triggers.')], 3: [], 4: [(321, 'Client will practice one grounding skill daily.')]}
 for _p in P: OBJ.setdefault(_p['cid'], [])
+# 2.11.0: BOTH=1 runs a PHP group and an IOP group on the same day (Take attendance). Demo and Tess are IOP (group 9001),
+# Bea and Cal are PHP (group 9011). S['nosess_p'] lists programs with no group yet; Start makes them (create/2, create/37).
+BOTH = bool(os.environ.get('BOTH'))
+SID_PHP = 9011
+def prog_of(cid): return ('IOP' if cid in (1, 2) or cid % 2 == 1 and cid > 4 else 'PHP') if BOTH else PROG
+def sid_of(p): return SID_PHP if BOTH and p == 'PHP' else SID
+def prog_sid(sid): return 'PHP' if BOTH and sid == SID_PHP else ('IOP' if BOTH else PROG)
 # 2.6.0: individual notes (LightningStep's own page, which saves each box by itself on change) and test switches.
 S.update({'prog': {}, 'next_prog': 8101, 'au_mode': '', 'gn_fail': False})
 
@@ -131,9 +138,10 @@ def note_for(cid):
         if n['cid'] == cid and not n.get('eie'): return nid
     return 0
 
-def session_html():
+def session_html(sid=SID):
     rows = ''
     for p in P:
+        if BOTH and prog_of(p['cid']) != prog_sid(sid): continue
         nid = note_for(p['cid'])
         rows += ('<tr id="mainrow%d"><td><script>var at = "%d"; var cid = "%d";</script>'
                  '<a href="/client/index/%d?section=notes">%s</a> <span data-client_id="%d" data-inquiry_id="%d"></span>'
@@ -142,7 +150,7 @@ def session_html():
     return ('<html><head><meta name="csrf-token" content="mocktoken"></head><body><form id="groupsession_form">'
             '<input type="hidden" name="groupsession_id" value="%d">'  # as on the live page (seen 9 Dec on 1663)
             '<input name="topic" value="%s"><textarea name="ognote">%s</textarea><input name="datedoc" value="%s"></form>'
-            '<table id="tblenroll">%s</table></body></html>') % (SID, S['sess']['topic'], S['sess']['ognote'], S['sdate'], rows)
+            '<table id="tblenroll">%s</table></body></html>') % (sid, S['sess']['topic'], S['sess']['ognote'], S['sdate'], rows)
 
 def groupnote_html(nid):
     n = S['notes'][nid]
@@ -160,7 +168,7 @@ def groupnote_html(nid):
             '<input type="date" name="datedoc" value="%s"><input type="time" name="timestart" value="10:30:00"><input type="time" name="timestop" value="13:30:00">'
             '<input name="duration" value="180"><select name="participation">%s</select><input name="topic" value="%s">'
             '<textarea name="ognote">%s</textarea><table id="tblobjectives">%s</table>%s<textarea name="data">%s</textarea>%s'
-            '<input type="checkbox" id="iseie"></form></body></html>') % (nid, n['cid'], SID, n.get('svc', NOTE_SVC), TODAY, opts, n['topic'], S['sess']['ognote'], objrows, done, n['data'], sign)
+            '<input type="checkbox" id="iseie"></form></body></html>') % (nid, n['cid'], n.get('sid', SID), n.get('svc', NOTE_SVC), TODAY, opts, n['topic'], S['sess']['ognote'], objrows, done, n['data'], sign)
 
 def day_marks(day):  # 2.10.0: the census marks for a day
     if day == S['sdate']: return S['marks']
@@ -172,9 +180,10 @@ def prev_notes():  # note ids of the last open day's group (one per Here person)
     if not S['prev'].get('sess'): return {}
     mk = day_marks(PREV); return {7900 + p['cid']: p['cid'] for p in P if mk[p['cid']] == 1}
 
-def prev_session_html():
+def prev_session_html(sid=SID_PREV):
     mk = day_marks(PREV); ids = {c: n for n, c in prev_notes().items()}; rows = ''
     for p in P:
+        if BOTH and prog_of(p['cid']) != ('PHP' if sid == SID_PREV + 10 else 'IOP'): continue
         nid = ids.get(p['cid'], 0)
         rows += ('<tr id="mainrow%d"><td><script>var at = "%d"; var cid = "%d";</script>'
                  '<a href="/client/index/%d?section=notes">%s</a> <span data-client_id="%d" data-inquiry_id="%d"></span>%s</td></tr>') % (
@@ -182,7 +191,7 @@ def prev_session_html():
                  ('<input type="hidden" id="note_id%d" name="note_id" value="%d">' % (p['cid'], nid)) if nid else '')
     return ('<html><head><meta name="csrf-token" content="mocktoken"></head><body><form id="groupsession_form">'
             '<input type="hidden" name="groupsession_id" value="%d"><input name="topic" value="IOP"><textarea name="ognote"></textarea>'
-            '<input name="datedoc" value="%s"></form><table id="tblenroll">%s</table></body></html>') % (SID_PREV, PREV, rows)
+            '<input name="datedoc" value="%s"></form><table id="tblenroll">%s</table></body></html>') % (sid, PREV, rows)
 
 def prev_note_html(nid):
     cid = prev_notes()[nid]; data = 'Written for the day.' if S['prev'].get('written', True) else ''
@@ -210,10 +219,12 @@ def handle(route, req):
     if path in ('/attendance/enrolleddatatable', '/attendance/attendeddatatable'):
         mk = dict(day_marks(prm.get('datechosen', TODAY)))
         for c in S.get('not_on_census', ()): mk[c] = -1  # 2.10.0: on the group's list but not on the census that day
+        pn = lambda c: ('PHP.' if prog_of(c) == 'PHP' else 'IOP. 1') if BOTH else PNAME
+        ps = lambda c: ('219' if prog_of(c) == 'PHP' else '20') if BOTH else PSVC
         if path == '/attendance/enrolleddatatable':
-            return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': PNAME, 'program': "<select><option value='%s' selected>%s</option></select>" % (PSVC, PROG)}
+            return J({'data': [{'census_id': p['census'], 'name': p['name'], 'programname': pn(p['cid']), 'program': "<select><option value='%s' selected>%s</option></select>" % (ps(p['cid']), prog_of(p['cid']))}
                                for p in P if mk[p['cid']] not in (1, -1)]})
-        return J({'data': [{'name': p['name'], 'programname': PNAME, 'totalhours': '3.00', 'unenrollbutton': "<button value='%d'>-</button>" % p['census']}
+        return J({'data': [{'name': p['name'], 'programname': pn(p['cid']), 'totalhours': '3.00', 'unenrollbutton': "<button value='%d'>-</button>" % p['census']}
                            for p in P if mk[p['cid']] == 1]})
     if path == '/groupsession/listsupervisor':
         ds = prm.get('datestart', TODAY); de = prm.get('dateend', TODAY)
@@ -224,16 +235,31 @@ def handle(route, req):
                          'timestart': '10:30:00', 'timestop': '13:30:00', 'providername': 'Connie Taute'}
         two = S.get('create_mode') == 'two' and S.get('created')  # 2.5.12: someone else made one at the same moment
         out = ([one(SID)] + ([one(SID + 1)] if two else [])) if ok else []
-        if ds <= PREV <= de and S['prev'].get('sess') and sd != PREV: out.append(one(SID_PREV, PREV))  # 2.10.0: the last open day's own group
+        if BOTH:  # 2.11.0: one group per program, each made by Start when it isn't there yet
+            def onep(pg):
+                o = one(sid_of(pg)); o['groupname'] = pg + ' (Cross Hope by Restaura)'; return o
+            cp = S.get('created_p', {})
+            out = [onep(pg) for pg in ('IOP', 'PHP') if ds <= sd <= de and (pg not in S.get('nosess_p', ()) or cp.get(pg))]
+            out += [onep(pg) for pg in S.get('extra_p', ())]  # a second group for that program (locked)
+            if ds <= PREV <= de and S['prev'].get('sess') and sd != PREV:
+                for pg, i in (('IOP', SID_PREV), ('PHP', SID_PREV + 10)):
+                    o = one(i, PREV); o['groupname'] = pg + ' (Cross Hope by Restaura)'; out.append(o)
+        if not BOTH and ds <= PREV <= de and S['prev'].get('sess') and sd != PREV: out.append(one(SID_PREV, PREV))  # 2.10.0: the last open day's own group
         return J({'groupsessions': out})
     if path == '/groupsession/%d/edit' % SID: return H(session_html())
+    if BOTH and path == '/groupsession/%d/edit' % SID_PHP: return H(session_html(SID_PHP))
     if path == '/groupsession/%d/edit' % SID_PREV: return H(prev_session_html())
+    if BOTH and path == '/groupsession/%d/edit' % (SID_PREV + 10): return H(prev_session_html(SID_PREV + 10))
     if re.match(r'^/groupsession/create/\d+$', path):  # 2.5.11: LightningStep makes today's group and answers with its page
         mode = S.get('create_mode', '')
         if mode == 'abort': return route.abort()  # 2.5.12: no answer at all
         if mode == 'login':  # 2.5.12: signed out: LightningStep answers with its sign-in page, nothing is made
             return H('<html><body><form action="/auth/login" method="post"><input name="email"><input type="password" name="password"></form></body></html>')
         S['created'] = S.get('created', 0) + 1
+        if BOTH:
+            pg = 'PHP' if path.endswith('/37') else 'IOP'
+            S.setdefault('created_p', {})[pg] = S.get('created_p', {}).get(pg, 0) + 1
+            return H(session_html(sid_of(pg)))
         if mode == '500': return route.fulfill(status=500, content_type='text/html', body='<html>Server error</html>')
         # (Live LightningStep redirects to /groupsession/<id>/edit; a redirect from a Playwright route makes fetch fail,
         # so the practice copy answers with the group's page, which carries its groupsession_id. flow_rev4_make wraps
@@ -246,6 +272,7 @@ def handle(route, req):
         if not note_for(cid):
             nid = S['next_note']; S['next_note'] += 1
             S['notes'][nid] = {'cid': cid, 'data': '', 'part': '', 'topic': 'IOP', 'signed': False, 'objs': set()}
+            if BOTH: S['notes'][nid].update({'sid': int(prm.get('groupsession_id') or SID), 'svc': '0' if prog_of(cid) == 'PHP' else '20'})
         return J({'groupnote': {'client_id': cid}})
     if path == '/groupsession/enrollclient': return J({})
     m = re.match(r'^/activity/datatable/(groupnotes|groupsessions)/(\d+)$', path)

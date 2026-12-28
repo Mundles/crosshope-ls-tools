@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrossHope C.A. Tools
 // @namespace    https://crosshopetreatment.com/ls-tools
-// @version      2.10.0
-// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. 2.9.2: review fixes. 2.9.3: three more excused reasons for a stay away (Psychiatric or detox stay, Jail or lockup, Out of town (family visit)). 2.10.0: safeguards against the wrong day (TODAY or PAST DAY badge, a warning when the last open day isn't finished, no group on a closed day, and the last open day's group can be made here). Built from ls-forms.user.js by tools/build-ca.py.
+// @version      2.11.0
+// @description  The clinical assistant's one button in LightningStep: "for C.A." runs the day's PHP or IOP group (attendance, one group note for everyone, individual notes). It saves and never signs. 2.6.0: keeps what she types on LightningStep's note pages and shows Pick up where you left off. 2.8.1: a double-click on any of its buttons counts as one click. 2.9.0: asks why someone wasn't there and puts the reason on the absence note. 2.9.1: a reason someone else put on the note later (Tamara's Morning check) is shown and kept. 2.9.2: review fixes. 2.9.3: three more excused reasons for a stay away (Psychiatric or detox stay, Jail or lockup, Out of town (family visit)). 2.10.0: safeguards against the wrong day (TODAY or PAST DAY badge, a warning when the last open day isn't finished, no group on a closed day, and the last open day's group can be made here). 2.11.0: Take attendance: today's PHP and IOP in one list, one Start for both groups, reasons on the absence notes at once; notes later with for C.A. Built from ls-forms.user.js by tools/build-ca.py.
 // @author       CrossHope
 // @match        https://chtc.lightningstep.com/*
 // @noframes
@@ -418,9 +418,10 @@ var GA = (function () {
     }
     if (!(await check(false))) return false;
     // 2.10.0: the day and date in the question, and a warning first when the last open day isn't finished.
-    var warn = ''; if (ui.lastDayWarn) { try { warn = (await ui.lastDayWarn(p)) || ''; } catch (e) { warn = ''; } }
+    var warn = ''; if (ui.ask !== false && ui.lastDayWarn) { try { warn = (await ui.lastDayWarn(p)) || ''; } catch (e) { warn = ''; } }
     ui.say('');
-    if (!confirm((warn ? 'WAIT: ' + warn + '\nIf you are taking attendance for that day, click Cancel and pick it first.\n\n' : '') +
+    // 2.11.0: Take attendance asks once for both groups (ui.ask false) before it calls this for each one.
+    if (ui.ask !== false && !confirm((warn ? 'WAIT: ' + warn + '\nIf you are taking attendance for that day, click Cancel and pick it first.\n\n' : '') +
       'Make the ' + p + ' group for TODAY, ' + dayLabel(d) + '?\n\nYou will be its provider.' + (warn ? '' : '\n\nTaking attendance for an earlier day? Click Cancel and pick that day first.'))) return false;
     if (!(await check(true))) return false; // the question can sit open for minutes: check again right before making
     ui.say('Making today\'s ' + p + ' group...');
@@ -993,7 +994,8 @@ var CA = (function () {
   }
   // One mark with the same checks as Group attendance. Returns '' when it took, or the problem.
   // s and day are pinned by the caller, so a date or program change can't send a mark to another group.
-  async function markOne(r, t, s, day) {
+  // 2.11.0: prog names the group's program (Take attendance saves PHP and IOP together); left out, the box's own.
+  async function markOne(r, t, s, day, prog) {
     if (!s) return 'no single group that day';
     if (t !== 1 && r.charged) return r.short + '\'s day is already billed. Tell Malky and Mendy before changing it.';
     if (day < A.todayCT()) {
@@ -1003,7 +1005,7 @@ var CA = (function () {
       if (later) return r.short + ' has a newer admission (from ' + A.usDate(later) + '), so this past day wasn\'t marked. Ask Mendy.';
     }
     if (!r.enrolled) {
-      var en = await A.send('POST', '/groupsession/enrollclient', { groupsession_id: s.id, client_id: r.clientId, groupdef_id: A.ATT_PROGRAMS[st.program].groupdef, groupname: s.groupName });
+      var en = await A.send('POST', '/groupsession/enrollclient', { groupsession_id: s.id, client_id: r.clientId, groupdef_id: A.ATT_PROGRAMS[prog || st.program].groupdef, groupname: s.groupName });
       if (!en.ok) return 'Couldn\'t add ' + r.short + ' to the group (' + en.status + ').';
     }
     var a = await A.send('POST', '/groupsession/markattendii', { attendancetype_id: t, groupsession_id: s.id, secprovider_id: 0, client_id: r.clientId, doc_id: r.mark ? (r.noteId || 0) : 0 });
@@ -1154,10 +1156,11 @@ var CA = (function () {
     } catch (e) {}
   }
   // The warning for Make and Save attendance on today, '' when the last open day is finished.
-  async function lastDayWarn() {
+  async function lastDayWarn() { return lastDayWarnFor(st.date); }
+  async function lastDayWarnFor(day) { // 2.11.0: Take attendance asks for today, whatever day the C.A. box shows
     // second review 3: never hold Save or Make more than 10 seconds for this check
-    var L = null, slow = { day: A.lastOpenDay(st.date), items: [], error: 'LightningStep was too slow to answer', at: 0 };
-    try { L = await Promise.race([lastDayStatus(st.date), new Promise(function (res) { setTimeout(function () { res(slow); }, 10000); })]); } catch (e) { L = null; }
+    var L = null, slow = { day: A.lastOpenDay(day), items: [], error: 'LightningStep was too slow to answer', at: 0 };
+    try { L = await Promise.race([lastDayStatus(day), new Promise(function (res) { setTimeout(function () { res(slow); }, 10000); })]); } catch (e) { L = null; }
     if (!L) return '';
     if (L.error) return 'I couldn\'t check whether ' + A.dayLabel(L.day) + ' is finished (' + L.error + ').';
     if (!L.items.length) return '';
@@ -1807,11 +1810,13 @@ var CA = (function () {
     // 2.5.12: the box can reopen by itself after a page change (2.5.11), and she may click "for C.A." out of habit right then.
     // So the button never closes an open box (x does, with its save-first); it shows her where the box is instead.
     var old = $id('lsca'); if (old) { try { old.animate([{ boxShadow: '0 0 0 8px ' + COLOR }, { boxShadow: '0 0 0 0 ' + COLOR }], { duration: 900 }); } catch (e) {} return; }
+    // 2.11.0: one box at a time. Take attendance open: it is shown instead (closing it opens the way).
+    var tab = $id('lsca-ta'); if (tab) { try { tab.animate([{ boxShadow: '0 0 0 8px #047857' }, { boxShadow: '0 0 0 0 #047857' }], { duration: 900 }); } catch (e) {} return; }
     if (opening) return; // 2.5.12: the login is read first (below); a second click meanwhile does nothing more
     opening = true;
     try {
       var uid = await readUid();
-      if ($id('lsca')) return;
+      if ($id('lsca') || $id('lsca-ta')) return;
       st.uid = uid;
       st.date = A.todayCT(); st.chosenOn = st.date; st.step = 1; st.resumeStep = 0; st.want = {}; st.notes = {}; st.sess = null; st.shown = null; st.msg = ''; st.who = false; AS.conf = {}; AS.err = ''; AS.lastOk = 0; // 2.5.10: a fresh status
       var sp = savedPanel(uid); // 2.5.11: the box was open in this tab when the page changed: back to the same day, group and step
@@ -1841,7 +1846,347 @@ var CA = (function () {
     try { localStorage.setItem('lsca-program', program); } catch (e) {}
     return open();
   }
-  return { open: open, openAt: openAt, pageHook: pageHook, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
+  // ---------- 2.11.0: Take attendance (PHP and IOP together) ----------
+  // Mendy, 28 Dec 2026: Tamara's end-of-day report came from a photo of the paper sign-in sheet, and people skip the sheet
+  // or come late. Now Christy takes attendance in LightningStep as group starts, both groups in one list, and writes the
+  // notes later with "for C.A." (its step 2). Today only.
+  //   - Start today's groups makes whichever of today's PHP and IOP groups is missing: the same Make as the C.A. box
+  //     (all its checks), with one question for both.
+  //   - Everyone here, then tap who wasn't there and pick why.
+  //   - Save marks each person in their own group with step 1's checks (a re-read first: anyone someone else marked
+  //     meanwhile is left alone) and puts the absence line with the reason on each absence note right away, so the
+  //     reason is in LightningStep before the notes are written (Tamara's report and Morning check read it there).
+  //   - Someone who comes late: open it again, tap Here, Save. The absence line comes off their note.
+  // Picks not saved yet stay in this tab for the day (sessionStorage), so a page change doesn't lose them.
+  var TA = { day: '', rows: { PHP: [], IOP: [] }, sessions: { PHP: [], IOP: [] }, want: { PHP: {}, IOP: {} }, reasons: { PHP: {}, IOP: {} }, other: {}, seen: {}, signed: {}, reading: false, busy: false, gen: 0, msg: '', uid: '', saved: false, opening: false };
+  var TA_COLOR = '#047857', TA_P = ['PHP', 'IOP'];
+  function taRed(t) { return '<span style="color:#b91c1c">' + esc(t) + '</span>'; }
+  function taKey() { return 'lsca-ta-picks|' + TA.uid + '|' + TA.day; }
+  function taKeep() { try { sessionStorage.setItem(taKey(), JSON.stringify({ want: TA.want, reasons: TA.reasons })); } catch (e) {} }
+  function taKept() { try { return JSON.parse(sessionStorage.getItem(taKey()) || 'null'); } catch (e) { return null; } }
+  function taPeople(p) { return (TA.rows[p] || []).filter(function (r) { return !r.notOnCensus && r.clientId; }); }
+  function taCensus(p) { return (TA.rows[p] || []).filter(function (r) { return !r.notOnCensus; }).length; }
+  function taSess(p) { var s = TA.sessions[p] || []; return s.length === 1 ? s[0] : null; }
+  function taWant(p, r) { return TA.want[p][r.clientId] || r.mark || 0; }
+  // What the person's note says now: text, '' blank, null couldn't be read, undefined not read (yet).
+  function taSeen(r) { return r.noteId && own(TA.seen, r.noteId) ? TA.seen[r.noteId] : undefined; }
+  function taNoteReason(r) { var t = taSeen(r); return typeof t === 'string' && absMark(t) === r.mark ? absReason(t) : ''; }
+  // The reason shown for someone not there: her pick (if it fits the mark), else what their note says for the same mark.
+  function taReason(p, r) {
+    var m = taWant(p, r);
+    if (own(TA.reasons[p], r.clientId)) { var v = cleanReason(TA.reasons[p][r.clientId]); return (REASONS[m === 2 ? 3 : 2] || []).indexOf(v) >= 0 ? '' : v; }
+    return m === r.mark ? taNoteReason(r) : '';
+  }
+  function taFit(p, cid, t) { // a reason of the other kind (excused on someone now unexcused), or any reason on Here, is dropped
+    if (!own(TA.reasons[p], cid)) return;
+    if (t === 1 || (REASONS[t === 2 ? 3 : 2] || []).indexOf(cleanReason(TA.reasons[p][cid])) >= 0) delete TA.reasons[p][cid];
+  }
+  // What Save would do, per program: marks that change, and absence reasons that change on a mark that stays.
+  function taPlan() {
+    var out = { count: 0 };
+    TA_P.forEach(function (p) {
+      var x = out[p] = { marks: [], reasons: [] };
+      if (!taSess(p)) return;
+      taPeople(p).forEach(function (r) {
+        var w = TA.want[p][r.clientId];
+        if (w && w !== r.mark) { x.marks.push(r); return; }
+        if ((r.mark === 2 || r.mark === 3) && r.noteId && own(TA.reasons[p], r.clientId) && !TA.signed[r.noteId] && taSeen(r) !== undefined) {
+          var now = taNoteReason(r), pick = taReason(p, r), t = taSeen(r);
+          if (pick !== now || !(typeof t === 'string' && isAbs(t))) x.reasons.push(r);
+        }
+      });
+      out.count += x.marks.length + x.reasons.length;
+    });
+    return out;
+  }
+  function taShell() {
+    var b = document.createElement('div'); b.id = 'lsca-ta';
+    var top = 30, hb = $id('lsca-ta-btn') || $id('lsca-btn');
+    if (hb && hb.parentElement && hb.parentElement.id === 'header-middle') { var hr = hb.getBoundingClientRect(); if (hr.bottom > 0 && hr.bottom < 160) top = Math.round(hr.bottom + 10); }
+    b.style.cssText = 'position:fixed;top:' + top + 'px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#fff;border:3px solid ' + TA_COLOR + ';border-radius:12px;padding:16px;width:min(900px,96vw);max-height:calc(100vh - ' + (top + 16) + 'px);overflow:auto;font:15px system-ui,"Segoe UI",sans-serif;color:#111;box-shadow:0 10px 30px rgba(0,0,0,.3)';
+    b.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">Take attendance: PHP and IOP</b><span>' +
+      '<button type="button" id="lsca-ta-again" style="border:1px solid #ccc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;margin-right:6px">Check again</button>' +
+      '<button type="button" id="lsca-ta-x" title="Close" style="border:0;background:none;font-size:22px;cursor:pointer">×</button></span></div><div id="lsca-ta-body"></div>';
+    document.body.appendChild(b);
+    $id('lsca-ta-x').onclick = function () {
+      if (TA.busy) { alert('Still working. Please wait until it finishes.'); return; }
+      if (taPlan().count && !confirm('Some picks aren\'t saved yet. They stay in this tab for today.\n\nClose anyway?')) return;
+      b.remove();
+    };
+    $id('lsca-ta-again').onclick = function () { if (!TA.busy) { forgetLast(); taRefresh(''); } };
+  }
+  function taHead() {
+    var day = TA.day, why = A.closedWhy(day);
+    var h = '<div style="margin-top:8px;font-size:16px">Showing <b>' + esc(A.dayLabel(day)) + '</b> <span style="display:inline-block;margin-left:6px;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:700;background:#dcfce7;color:#166534;border:2px solid #16a34a">TODAY</span>' +
+      (why ? ' <span style="display:inline-block;margin-left:6px;padding:2px 10px;border-radius:12px;font-size:14px;font-weight:700;background:#fee2e2;color:#991b1b;border:2px solid #dc2626">Clinic closed: ' + esc(why) + '</span>' : '') + '</div>';
+    if (TA.msg) h += '<div id="lsca-ta-msg" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#f1f5f9">' + TA.msg + '</div>';
+    var missing = TA_P.filter(function (p) { return !(TA.sessions[p] || []).length && taCensus(p); });
+    if (missing.length) {
+      h += '<div style="margin-top:10px;padding:10px;border-radius:8px;background:#fffbeb;border:1px solid #f59e0b">No ' + missing.join(' or ') + ' group is set up for today yet.' +
+        (why ? ' The clinic is closed today (' + esc(why) + '), so there is no group to make. If there really was a group today, ask Mendy.' :
+          ' <button type="button" id="lsca-ta-start" style="margin-left:6px;padding:6px 12px;border-radius:6px;border:0;background:' + TA_COLOR + ';color:#fff;font-weight:700;cursor:pointer">Start today\'s ' + missing.join(' and ') + ' group' + (missing.length > 1 ? 's' : '') + '</button>' +
+          '<div style="font-size:13px;color:#555;margin-top:4px">The person signed in becomes the group\'s provider. Use Connie\'s login, so she can sign the notes.</div>') + '</div>';
+    }
+    return h;
+  }
+  function taBtn(p, r, t) {
+    var on = taWant(p, r) === t, col = t === 1 ? '#15803d' : t === 2 ? '#b45309' : '#b91c1c';
+    return '<td style="padding:4px"><button type="button" data-ta="' + p + '|' + r.clientId + '|' + t + '" style="padding:5px 10px;border-radius:6px;cursor:pointer;font-weight:600;border:2px solid ' + col + ';' + (on ? 'background:' + col + ';color:#fff' : 'background:#fff;color:' + col) + '">' + LBL[t] + '</button></td>';
+  }
+  function taReasonRow(p, r) {
+    var t = taWant(p, r); if (t !== 2 && t !== 3) return '';
+    var k = p + '|' + r.clientId, cur = taReason(p, r), list = REASONS[t] || [], other = !!cur && list.indexOf(cur) < 0, typing = other || !!TA.other[k];
+    var saved = t === r.mark && r.noteId, seen = saved ? taSeen(r) : '';
+    var inner;
+    if (saved && TA.signed[r.noteId]) inner = 'Signed. ' + (taNoteReason(r) ? 'Reason on it: ' + esc(taNoteReason(r)) : 'No reason on it');
+    else {
+      var reading = saved && seen === undefined && TA.reading;
+      inner = 'Reason <select data-ta-reason="' + k + '"' + (reading ? ' disabled title="Reading the note..."' : '') + ' style="font-size:14px"><option value="">Not known yet</option>' +
+        list.map(function (o) { return '<option' + (o === cur ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') +
+        '<option value="*"' + (typing ? ' selected' : '') + '>Other (type it)</option></select>' +
+        (typing ? ' <input data-ta-other="' + k + '" maxlength="100" value="' + esc(other ? cur : '') + '" placeholder="Type the reason" style="font-size:14px;padding:3px 6px;border:1px solid #bbb;border-radius:6px;min-width:220px">' : '') +
+        (reading ? ' <span style="font-size:12px;color:#777">reading the note...</span>' : '');
+    }
+    return '<tr><td colspan="4" style="padding:0 4px 8px 18px"><span style="font-size:14px;color:#374151">' + inner + '</span></td></tr>';
+  }
+  function taSection(p) {
+    var s = TA.sessions[p] || [], rows = TA.rows[p] || [];
+    var h = '<div style="margin-top:14px;padding-top:8px;border-top:3px solid ' + TA_COLOR + '"><b style="font-size:17px">' + p + '</b> <span style="color:#555">(' + taCensus(p) + ' on the census today)</span>';
+    if (s.length === 1) h += '<div style="font-size:14px;color:#374151;margin-top:2px">' + esc(s[0].groupName) + ', ' + esc(A.t12(s[0].start)) + ' to ' + esc(A.t12(s[0].stop)) + '. Provider (signs the notes): <b>' + esc(s[0].provider || 'none') + '</b>.</div>';
+    h += '</div>';
+    if (!rows.length) return h + '<div style="color:#555;margin-top:6px">Nobody is on the ' + p + ' census today.</div>';
+    if (s.length > 1) return h + '<div style="margin-top:8px;padding:10px;border-radius:8px;background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d"><b>There are ' + s.length + ' ' + p + ' groups today. ' + p + ' is locked.</b> Marking here would make a second note for the same patients. Tell Mendy which group stays.</div>';
+    if (!s.length) return h + '<div style="color:#555;margin-top:6px">' + (A.closedWhy(TA.day) ? 'No ' + p + ' group today.' : 'Start today\'s ' + p + ' group first (button above).') + '</div>';
+    return h + '<table style="width:100%;border-collapse:collapse;margin-top:6px;font-size:15px">' + rows.map(function (r) {
+      var who = esc(r.short) + (r.charged ? ' <span style="font-size:12px;background:#fee2e2;color:#991b1b;border-radius:4px;padding:0 5px">Billed</span>' : '') + (r.mark ? ' <span style="font-size:12px;color:#555">(saved: ' + esc(LBL[r.mark]) + ')</span>' : '');
+      if (r.notOnCensus) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:' + (r.mark || r.noteId ? '#b91c1c">Not on the ' + p + ' census today. Ask Mendy.' : '#6b7280">Not on the ' + p + ' census today, so there is nothing to mark.') + '</td></tr>';
+      if (!r.clientId) return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + '</td><td colspan="3" style="color:#b45309">Not on this group\'s list. Ask Mendy.</td></tr>';
+      return '<tr style="border-top:1px solid #e5e7eb"><td style="padding:6px 4px">' + who + (!r.enrolled ? ' <span style="font-size:12px;color:#0369a1">(gets added to the group)</span>' : '') + '</td>' + taBtn(p, r, 1) + taBtn(p, r, 2) + taBtn(p, r, 3) + '</tr>' + taReasonRow(p, r);
+    }).join('') + '</table>';
+  }
+  function taDraw() {
+    var body = $id('lsca-ta-body'); if (!body) return;
+    var plan = taPlan(), any = TA_P.some(function (p) { return taSess(p) && taPeople(p).length; });
+    var notPicked = 0; TA_P.forEach(function (p) { if (taSess(p)) taPeople(p).forEach(function (r) { if (!r.mark && !TA.want[p][r.clientId]) notPicked++; }); });
+    var h = taHead();
+    if (any) h += '<div style="margin-top:10px"><button type="button" id="lsca-ta-all" style="padding:6px 14px;border-radius:6px;border:0;background:#15803d;color:#fff;font-weight:700;cursor:pointer">Everyone here (PHP and IOP)</button> <span style="font-size:14px;color:#555">then tap Absent for anyone who isn\'t.</span></div>';
+    h += taSection('PHP') + taSection('IOP');
+    var saved = TA_P.filter(function (p) { return taSess(p) && taPeople(p).some(function (r) { return r.mark; }); });
+    h += '<div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="color:#555">' + plan.count + ' to save' + (notPicked ? ' <b style="color:#b45309">(' + notPicked + ' not picked yet)</b>' : '') + '</span><span>' +
+      (plan.count ? '<button type="button" id="lsca-ta-save" style="padding:8px 16px;border-radius:8px;border:0;background:' + TA_COLOR + ';color:#fff;font-weight:700;cursor:pointer">Save attendance</button>' : '') + '</span></div>';
+    if (saved.length && !plan.count) h += '<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#f0fdf4;border:1px solid #16a34a">Notes later: close this and use <b>for C.A.</b> as usual, or ' +
+      saved.map(function (p) { return '<button type="button" data-ta-notes="' + p + '" style="margin-left:4px;padding:5px 12px;border-radius:6px;border:0;background:#9333ea;color:#fff;font-weight:600;cursor:pointer">Write the ' + p + ' notes</button>'; }).join(' ') + '</div>';
+    h += '<div style="margin-top:8px;font-size:13px;color:#555">Only patients on today\'s census are listed. Here makes the patient\'s group note and counts the day for billing. Absent takes the day off the census and out of billing. The reason goes on the absence note when you save. Someone came late? Tap Here and save again.</div>';
+    body.innerHTML = h;
+    taWire();
+  }
+  function taWire() {
+    var al = $id('lsca-ta-all'); if (al) al.onclick = function () { if (TA.busy) return; TA_P.forEach(function (p) { if (taSess(p)) taPeople(p).forEach(function (r) { if (!r.mark && !TA.want[p][r.clientId]) TA.want[p][r.clientId] = 1; }); }); taKeep(); taDraw(); };
+    [].forEach.call(document.querySelectorAll('#lsca-ta button[data-ta]'), function (b) { b.onclick = function () {
+      if (TA.busy) return; var x = b.getAttribute('data-ta').split('|'), p = x[0], c = Number(x[1]), t = Number(x[2]);
+      TA.want[p][c] = t; taFit(p, c, t); taKeep(); taDraw();
+    }; });
+    [].forEach.call(document.querySelectorAll('#lsca-ta [data-ta-reason]'), function (sel) { sel.onchange = function () {
+      var k = sel.getAttribute('data-ta-reason'), x = k.split('|'), p = x[0], c = Number(x[1]);
+      if (TA.busy) { taDraw(); return; }
+      if (sel.value === '*') { TA.other[k] = true; taDraw(); var i = document.querySelector('#lsca-ta [data-ta-other="' + k + '"]'); if (i) i.focus(); return; }
+      TA.other[k] = false; TA.reasons[p][c] = cleanReason(sel.value); taKeep(); taDraw();
+    }; });
+    [].forEach.call(document.querySelectorAll('#lsca-ta [data-ta-other]'), function (i) { i.onchange = function () {
+      var k = i.getAttribute('data-ta-other'), x = k.split('|'); if (TA.busy) return;
+      TA.reasons[x[0]][Number(x[1])] = cleanReason(i.value); taKeep(); taDraw();
+    }; });
+    var sb = $id('lsca-ta-start'); if (sb) sb.onclick = taStart;
+    var sv = $id('lsca-ta-save'); if (sv) sv.onclick = taSave;
+    [].forEach.call(document.querySelectorAll('#lsca-ta [data-ta-notes]'), function (b) { b.onclick = function () {
+      if (TA.busy) return; var p = b.getAttribute('data-ta-notes'), box = $id('lsca-ta'); if (box) box.remove(); openAt(TA.day, p);
+    }; });
+  }
+  async function taLoad(p) { var r = await A.load(TA.day, p); return { rows: r.rows, sessions: r.sessions[p] || [] }; }
+  async function taRefresh(msg) {
+    if (msg !== undefined) TA.msg = msg;
+    var body = $id('lsca-ta-body'); if (!body) return false;
+    body.innerHTML = '<div style="color:#555;margin-top:10px">Reading LightningStep...</div>';
+    var gen = ++TA.gen;
+    try {
+      var r = await Promise.all([taLoad('PHP'), taLoad('IOP')]);
+      if (gen !== TA.gen || !$id('lsca-ta')) return false;
+      TA.rows = { PHP: r[0].rows, IOP: r[1].rows }; TA.sessions = { PHP: r[0].sessions, IOP: r[1].sessions };
+      // A kept pick LightningStep already has is done.
+      TA_P.forEach(function (p) { taPeople(p).forEach(function (x) { if (TA.want[p][x.clientId] === x.mark) delete TA.want[p][x.clientId]; }); });
+      taKeep();
+      // The notes of people saved absent, so their reason shows (and Save knows what each note said).
+      var ids = []; TA.seen = {}; TA.signed = {};
+      TA_P.forEach(function (p) { taPeople(p).forEach(function (x) { if ((x.mark === 2 || x.mark === 3) && x.noteId) ids.push(x.noteId); }); });
+      TA.reading = !!ids.length; taDraw();
+      if (ids.length) {
+        var got = await readNotesFew(ids);
+        if (gen !== TA.gen) return false;
+        ids.forEach(function (id) { var n = got[id]; TA.seen[id] = n ? n.data : null; TA.signed[id] = !!(n && n.signed); });
+        // A kept reason the note already says is done too.
+        TA_P.forEach(function (p) { taPeople(p).forEach(function (x) { if ((x.mark === 2 || x.mark === 3) && !TA.want[p][x.clientId] && own(TA.reasons[p], x.clientId) && typeof taSeen(x) === 'string' && isAbs(taSeen(x)) && taReason(p, x) === taNoteReason(x)) delete TA.reasons[p][x.clientId]; }); });
+        taKeep(); TA.reading = false; taDraw();
+      }
+      return true;
+    } catch (e) { if (gen === TA.gen) { TA.reading = false; body.innerHTML = '<div style="color:#b91c1c;margin-top:10px">' + esc(e.message || e) + ' Make sure you are signed in, then click Check again.</div>'; } return false; }
+  }
+  async function taStart() {
+    if (TA.busy) return;
+    var day = TA.day, why = A.closedWhy(day);
+    if (day !== A.todayCT()) { TA.msg = taRed('It\'s a new day now. Close this box and open it again.'); taDraw(); return; }
+    if (why) { TA.msg = taRed('The clinic is closed today (' + why + '), so no group is made here. If there really was a group today, ask Mendy.'); taDraw(); return; }
+    var missing = TA_P.filter(function (p) { return !(TA.sessions[p] || []).length && taCensus(p); });
+    if (!missing.length) return;
+    var warn = '';
+    TA.busy = true; TA.msg = 'Checking ' + esc(A.dayLabel(A.lastOpenDay(day))) + ' first...'; taDraw();
+    try { warn = await lastDayWarnFor(day); } catch (e) { warn = ''; } finally { TA.busy = false; TA.msg = ''; taDraw(); }
+    if (!confirm((warn ? 'WAIT: ' + warn + '\nIf you are taking attendance for that day, click Cancel and use "for C.A." for that day.\n\n' : '') +
+      'Make today\'s ' + missing.join(' and ') + ' group' + (missing.length > 1 ? 's' : '') + ' for TODAY, ' + A.dayLabel(day) + '?\n\nYou will be the provider.')) return;
+    TA.busy = true; var made = [];
+    try {
+      for (var i = 0; i < missing.length; i++) {
+        var p = missing[i];
+        var ok = await A.makeGroupToday(p, { ask: false, date: function () { return TA.day; },
+          reload: async function () { var g = ++TA.gen, x = await taLoad(p); if (g !== TA.gen) return false; TA.rows[p] = x.rows; TA.sessions[p] = x.sessions; return true; },
+          list: function () { return TA.sessions[p] || []; }, say: function (h) { TA.msg = h; taDraw(); } });
+        if (!ok) break; // its message says why; the next group isn't tried
+        made.push(p);
+      }
+    } catch (e) { TA.msg = taRed(e.message || e); }
+    finally { TA.busy = false; }
+    var said = TA.msg;
+    await taRefresh(made.length ? '<b style="color:#15803d">Today\'s ' + made.join(' and ') + ' group' + (made.length > 1 ? 's are' : ' is') + ' made. Mark who is here below.</b>' + (made.length < missing.length && said ? '<div style="margin-top:4px">' + said + '</div>' : '') : said);
+  }
+  // The note's group and program must be this one (PHP notes store service 0, so 0 says nothing).
+  function taWrongGroup(info, sid, p) {
+    if (sid && info.gsid && Number(info.gsid) !== Number(sid)) return 'the note belongs to another group. Tell Mendy';
+    var svc = Number(info.svc) || 0; if (svc > 0 && svc !== Number(A.ATT_PROGRAMS[p].service)) return 'the note is set up as the other program. Tell Mendy';
+    return '';
+  }
+  async function taPostNote(info, noteId, data, part) {
+    var fd = new FormData(info.form);
+    fd.delete('dss'); fd.delete('action');
+    fd.set('data', data); fd.set('participation', part);
+    fd.set('origin', location.origin + '/groupnote/' + noteId + '/edit');
+    var res = await fetch(info.form.getAttribute('action'), { method: 'POST', credentials: 'same-origin', body: fd });
+    if (!res.ok) return 'LightningStep answered ' + res.status;
+    try { var rt = await res.clone().text(); if (/name=["']password["']/i.test(rt) && /\/(auth\/)?login/i.test(String(res.url || '') + rt.slice(0, 4000))) return 'LightningStep asked to sign in again. Sign in, then save again'; } catch (e) {}
+    var back = await readNote(noteId);
+    if (back.signed) return 'the note shows as signed. Tell Mendy';
+    if (strip(back.data) !== strip(data) || String(back.part || '') !== String(part)) return 'the note doesn\'t read back right. Open it and check';
+    return '';
+  }
+  // The absence line with the reason ("Client was absent from group today (excused). Reason: Hospital."), participation
+  // N/A. Only on a note that is blank or holds an absence line, and (when the panel read it) still says what it said then.
+  async function taWriteAbs(noteId, mark, reason, sid, p, seen) {
+    var info = await readNote(noteId);
+    if (info.signed) return 'the note is signed, so the reason wasn\'t put on';
+    if (info.eie) return 'the note was entered in error. Tell Mendy';
+    var wg = taWrongGroup(info, sid, p); if (wg) return wg;
+    if (typeof seen === 'string' && strip(info.data) !== strip(seen)) return 'someone else changed the note meanwhile, so theirs is kept. Check again shows it';
+    if (strip(info.data) && !isAbs(info.data)) return 'the note already has the group note on it. Open "for C.A." step 2 for ' + p + ' to change it';
+    if (info.addressed) return 'the note has treatment plan objectives on it. Open "for C.A." step 2 for ' + p + ' to change it';
+    var want = ABS_TEXT[mark] + (reason ? ' Reason: ' + reason + '.' : '');
+    if (strip(info.data) === strip(want) && info.part === 'N/A') return '';
+    return taPostNote(info, noteId, want, 'N/A');
+  }
+  // Someone marked absent who came after all: the absence line comes off (the note is filled in step 2 later).
+  async function taClearAbs(noteId, sid, p) {
+    var info = await readNote(noteId);
+    if (info.eie) return '';
+    if (info.signed) return isAbs(info.data) ? 'the note is signed and still says absent. Tell Mendy' : '';
+    var wg = taWrongGroup(info, sid, p); if (wg) return wg;
+    if (!isAbs(info.data)) return '';
+    return taPostNote(info, noteId, '', '');
+  }
+  async function taSave() {
+    if (TA.busy) return;
+    var day = TA.day;
+    if (day !== A.todayCT()) { TA.msg = taRed('It\'s a new day now. Close this box and open it again.'); taDraw(); return; }
+    if (!taPlan().count) return;
+    var shut = A.closedWhy(day), warn = '';
+    TA.busy = true; TA.msg = 'Checking ' + esc(A.dayLabel(A.lastOpenDay(day))) + ' first...'; taDraw();
+    try { warn = await lastDayWarnFor(day); } catch (e) { warn = ''; } finally { TA.busy = false; TA.msg = ''; taDraw(); }
+    var plan = taPlan(); if (!plan.count) return;
+    var text = [];
+    TA_P.forEach(function (p) {
+      var x = plan[p]; if (!x.marks.length && !x.reasons.length) return;
+      var here = x.marks.filter(function (r) { return TA.want[p][r.clientId] === 1; }), away = x.marks.filter(function (r) { return TA.want[p][r.clientId] !== 1; });
+      var why = function (r) { var v = taReason(p, r); return v ? ', ' + v : ''; };
+      text.push(p + '\nHere: ' + (here.map(function (r) { return r.short; }).join(', ') || 'nobody new') + '\nNot there: ' + (away.map(function (r) { return r.short + ' (' + LBL[TA.want[p][r.clientId]] + why(r) + ')'; }).join(', ') || 'nobody new') +
+        (x.reasons.length ? '\nNew reason: ' + x.reasons.map(function (r) { return r.short + ' (' + (taReason(p, r) || 'Not known yet') + ')'; }).join(', ') : '') +
+        (x.marks.some(function (r) { return r.mark; }) ? '\nChanged from before: ' + x.marks.filter(function (r) { return r.mark; }).map(function (r) { return r.short; }).join(', ') : ''));
+    });
+    if (!confirm((shut ? 'WAIT: the clinic is closed today (' + shut + ').\n\n' : '') + (warn ? 'WAIT: ' + warn + '\nAre these marks really for TODAY? If they are for that day, click Cancel and use "for C.A." for that day.\n\n' : '') +
+      'Save attendance for TODAY, ' + A.dayLabel(day) + '?\n\n' + text.join('\n\n'))) return;
+    TA.busy = true; var bad = [];
+    try {
+      for (var pi = 0; pi < TA_P.length; pi++) {
+        var p = TA_P[pi], x = plan[p]; if (!x.marks.length && !x.reasons.length) continue;
+        var pin = taSess(p); if (!pin) { bad.push(p + ': there isn\'t exactly one group today, so nothing was saved for ' + p + '.'); continue; }
+        // Re-read right before saving: anyone someone else marked meanwhile is left alone, and the group must be the same one.
+        var lf = await taLoad(p), lm = {};
+        if (lf.sessions.length !== 1 || lf.sessions[0].id !== pin.id) { bad.push(p + ': today\'s ' + p + ' group changed meanwhile. Nothing was saved for ' + p + '. Click Check again.'); continue; }
+        (lf.rows || []).forEach(function (y) { if (y.clientId) lm[y.clientId] = { mark: y.mark || 0, noteId: y.noteId || 0 }; });
+        var stale = function (r) { var n = lm[r.clientId]; return !n || n.mark !== (r.mark || 0) || (r.noteId && n.noteId !== r.noteId); };
+        var marks = x.marks.filter(function (r) { if (!stale(r)) return true; bad.push(p + ': ' + r.short + ' was marked by someone else meanwhile (now ' + (LBL[(lm[r.clientId] || {}).mark] || 'not marked') + '). Not touched.'); return false; });
+        var reasons = x.reasons.filter(function (r) { if (!stale(r)) return true; bad.push(p + ': ' + r.short + ' was changed by someone else meanwhile. Not touched.'); return false; });
+        var want = {}, why = {}, before = {}, seen = {};
+        marks.concat(reasons).forEach(function (r) { want[r.clientId] = TA.want[p][r.clientId] || r.mark; why[r.clientId] = taReason(p, r); before[r.clientId] = r.mark || 0; seen[r.clientId] = taSeen(r); });
+        var ok = {};
+        for (var i = 0; i < marks.length; i++) {
+          TA.msg = 'Saving ' + p + ': ' + (i + 1) + ' of ' + marks.length + '...'; taDraw();
+          var e = await markOne(marks[i], want[marks[i].clientId], pin, day, p);
+          if (e) bad.push(p + ': ' + e); else ok[marks[i].clientId] = true;
+        }
+        if (marks.length) await sleep(800);
+        var now = await taLoad(p); TA.rows[p] = now.rows; TA.sessions[p] = now.sessions;
+        var todo = marks.filter(function (r) { return ok[r.clientId]; }).concat(reasons);
+        for (var j = 0; j < todo.length; j++) {
+          var cid = todo[j].clientId, t = want[cid], r = taPeople(p).filter(function (y) { return y.clientId === cid; })[0];
+          if (!r || r.mark !== t) { bad.push(p + ': ' + todo[j].short + ' isn\'t showing as ' + LBL[t] + ' in LightningStep. Click Check again.'); continue; }
+          delete TA.want[p][cid];
+          if (!r.noteId) { if (t !== 1) bad.push(p + ': ' + r.short + ' has no note yet, so the reason wasn\'t put on. Click Check again.'); continue; }
+          TA.msg = 'Putting the notes right: ' + p + ', ' + esc(r.short) + '...'; taDraw();
+          var e2 = '';
+          try {
+            if (t === 1) { if (before[cid] === 2 || before[cid] === 3) e2 = await taClearAbs(r.noteId, pin.id, p); }
+            else e2 = await taWriteAbs(r.noteId, t, why[cid], pin.id, p, r.noteId === todo[j].noteId ? seen[cid] : undefined);
+          } catch (e3) { e2 = e3.message || String(e3); }
+          // Someone else changed the note meanwhile: theirs is kept and her pick is dropped, so the box shows theirs (as in for C.A., 2.9.1).
+          if (e2) { bad.push(p + ': ' + r.short + ': ' + e2 + '.'); if (/theirs is kept/.test(e2)) delete TA.reasons[p][cid]; } else delete TA.reasons[p][cid];
+        }
+      }
+      taKeep(); forgetLast(day);
+      var sum = TA_P.filter(function (p) { return taSess(p); }).map(function (p) {
+        var ps = taPeople(p), here = ps.filter(function (r) { return r.mark === 1; }).length, away = ps.filter(function (r) { return r.mark === 2 || r.mark === 3; }).length;
+        return p + ': ' + here + ' here, ' + away + ' not there';
+      }).join('. ');
+      TA.saved = true;
+      TA.busy = false;
+      await taRefresh(bad.length ? taRed(bad.join(' ')) : '<b style="color:#15803d">Attendance saved.</b> ' + esc(sum) + '. Write the notes later with "for C.A.".');
+    } catch (e4) { TA.msg = taRed(e4.message || e4); taDraw(); }
+    finally { TA.busy = false; }
+  }
+  async function taOpen() {
+    var old = $id('lsca-ta'); if (old) { try { old.animate([{ boxShadow: '0 0 0 8px ' + TA_COLOR }, { boxShadow: '0 0 0 0 ' + TA_COLOR }], { duration: 900 }); } catch (e) {} return; }
+    if ($id('lsca')) { alert('Close the "for C.A." box first (the × at its top right), then click Take attendance.'); return; }
+    if (TA.opening) return;
+    TA.opening = true;
+    try {
+      var uid = await readUid();
+      if ($id('lsca-ta') || $id('lsca')) return;
+      TA.uid = uid; TA.day = A.todayCT(); TA.want = { PHP: {}, IOP: {} }; TA.reasons = { PHP: {}, IOP: {} }; TA.other = {}; TA.seen = {}; TA.signed = {}; TA.msg = ''; TA.saved = false;
+      var k = taKept();
+      if (k && k.want) TA_P.forEach(function (p) {
+        Object.keys(k.want[p] || {}).forEach(function (c) { var v = Number(k.want[p][c]); if (v >= 1 && v <= 3) TA.want[p][Number(c)] = v; });
+        Object.keys((k.reasons || {})[p] || {}).forEach(function (c) { TA.reasons[p][Number(c)] = cleanReason(k.reasons[p][c]); });
+      });
+      taShell(); taRefresh('');
+    } finally { TA.opening = false; }
+  }
+
+  return { open: open, openAt: openAt, pageHook: pageHook, takeAttendance: taOpen, _t: { noteText: noteText, LINE: LINE, ABS_TEXT: ABS_TEXT } };
 })();
 
 
@@ -2508,13 +2853,29 @@ var DG = (function () {
 })();
 
 // ---------- C.A. Tools shell ----------
-// Only the "for C.A." button. If Connie's full LS Forms script is also installed, it already made the
+// The "for C.A." button, and (2.11.0) Take attendance next to it. If Connie's full LS Forms script is also installed, it already made the
 // button, and this script adds nothing (one button, one duplicate-group guard per page).
 // 2.5.4: the button sits in the middle of LightningStep's dark top bar (its empty #header-middle slot), the
 // first place the C.A. looks, on every page. It is part of the bar, so it covers nothing and scrolls with it,
 // like Search. A page without that bar gets the old spot at the bottom right.
 if (document.querySelector('meta[name="csrf-token"]') && !/^\/(login|password|session|logout)/i.test(location.pathname)) {
   setTimeout(function () {
+    // 2.11.0: Take attendance (today's PHP and IOP in one list) goes next to for C.A., on its own check, so it shows even
+    // when Connie's LS Forms already made the for C.A. button.
+    if (!document.getElementById('lsca-ta-btn')) {
+      var t = document.createElement('button');
+      t.id = 'lsca-ta-btn'; t.type = 'button'; t.textContent = 'Take attendance';
+      t.title = 'Today\'s PHP and IOP attendance in one list. Notes later with for C.A.';
+      t.onclick = function () { CA.takeAttendance(); };
+      var mid0 = document.getElementById('header-middle');
+      if (mid0) {
+        t.style.cssText = 'background:#047857;color:#fff;border:2px solid rgba(255,255,255,.6);border-radius:22px;padding:6px 22px;margin:0 6px;font:700 18px/24px system-ui,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 0 0 3px rgba(4,120,87,.35)';
+        mid0.appendChild(t);
+      } else {
+        t.style.cssText = 'position:fixed;right:18px;bottom:84px;z-index:2147483646;background:#047857;color:#fff;border:0;border-radius:24px;padding:10px 22px;font:700 17px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
+        document.body.appendChild(t);
+      }
+    }
     if (document.getElementById('lsca-btn')) return;
     var b = document.createElement('button');
     b.id = 'lsca-btn'; b.type = 'button'; b.textContent = 'for C.A.';
@@ -2523,13 +2884,13 @@ if (document.querySelector('meta[name="csrf-token"]') && !/^\/(login|password|se
     var mid = document.getElementById('header-middle');
     if (mid) {
       b.style.cssText = 'background:#9333ea;color:#fff;border:2px solid rgba(255,255,255,.6);border-radius:22px;padding:6px 32px;margin:0 12px;font:700 20px/24px system-ui,"Segoe UI",sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 0 0 3px rgba(147,51,234,.35)';
-      mid.appendChild(b);
+      mid.insertBefore(b, document.getElementById('lsca-ta-btn'));
     } else {
       b.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483646;background:#9333ea;color:#fff;border:0;border-radius:28px;padding:14px 28px;font:700 20px system-ui,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)';
       document.body.appendChild(b);
     }
     var st = document.createElement('style');
-    st.textContent = '@media print{#lsca,#lsca-bar,#lsca-btn,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
+    st.textContent = '@media print{#lsca,#lsca-bar,#lsca-btn,#lsca-ta,#lsca-ta-btn,#lskw-status,#lskw-bar,.lskw-box{display:none!important}}';
     document.head.appendChild(st);
   }, 1200);
   try { DG.hook(); } catch (e) {}
