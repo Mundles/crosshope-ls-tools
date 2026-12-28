@@ -275,6 +275,8 @@ def handle(route, req):
             nid = S['next_note']; S['next_note'] += 1
             S['notes'][nid] = {'cid': cid, 'data': '', 'part': '', 'topic': 'IOP', 'signed': False, 'objs': set()}
             if BOTH: S['notes'][nid].update({'sid': int(prm.get('groupsession_id') or SID), 'svc': '0' if prog_of(cid) == 'PHP' else '20'})
+        if cid in S.get('mark_504', ()):  # 2.11.0 second review: the mark takes, but LightningStep's answer times out
+            return route.fulfill(status=504, content_type='text/html', body='<html>Gateway Timeout</html>')
         return J({'groupnote': {'client_id': cid}})
     if path == '/groupsession/enrollclient': return J({})
     m = re.match(r'^/activity/datatable/(groupnotes|groupsessions)/(\d+)$', path)

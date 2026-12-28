@@ -60,6 +60,16 @@ def steps(pg):
     R['tess_msg2'] = pg.eval_on_selector('#lsca-ta-msg', 'e=>e.textContent') if pg.query_selector('#lsca-ta-msg') else ''
     R['save_left'] = pg.query_selector('#lsca-ta-save') is not None
     R['bea_calls'] = [c for c in S.get('mark_calls', []) if c[0] == 3]
+    # Second review: her mark takes but LightningStep's answer times out (504): the note still gets the line, and it is
+    # never called someone else's change.
+    S['mark_504'] = {2}
+    pg.click('#lsca-ta button[data-ta="IOP|2|2"]'); pg.wait_for_timeout(300)
+    pg.select_option('#lsca-ta [data-ta-reason="IOP|2"]', 'Transportation'); pg.wait_for_timeout(300)
+    pg.click('#lsca-ta-save'); pg.wait_for_timeout(5000)
+    S['mark_504'] = set()
+    R['t504'] = {'mark': S['marks'][2], 'data': note_of(2)['data'], 'msg': pg.eval_on_selector('#lsca-ta-msg', 'e=>e.textContent') if pg.query_selector('#lsca-ta-msg') else ''}
+    again(pg)
+    R['t504_after'] = pg.eval_on_selector('#lsca-ta-msg', 'e=>e.textContent') if pg.query_selector('#lsca-ta-msg') else ''
     print('R:', R)
 
 def verify(S, errs):
@@ -76,4 +86,7 @@ def verify(S, errs):
     if R.get('demo_left'): bad.append('a refused reason pick is still waiting to save')
     if R.get('tess_box') != 'Left early' or 'Changed by someone else since you picked: Tess A. Their' not in R.get('tess_msg2', ''): bad.append('reason pick kept over their change: %r %r' % (R.get('tess_box'), R.get('tess_msg2')))
     if R.get('save_left'): bad.append('something still to save at the end')
+    x = R.get('t504', {})
+    if x.get('mark') != 2 or x.get('data') != ABS + ' (excused). Reason: Transportation.': bad.append('a mark that took with a 504 answer: %s' % x)
+    if 'Changed by someone else' in x.get('msg', '') + R.get('t504_after', ''): bad.append('her own mark called someone else\'s change: %r %r' % (x.get('msg'), R.get('t504_after')))
     return bad
